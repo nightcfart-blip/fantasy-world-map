@@ -3128,3 +3128,2320 @@
    Future data extensions may be appended below.
    ========================================================= */
 
+/* =========================================================
+   AETHER V3.0 — ATLAS DATA ARCHITECTURE
+   Append after the existing V2.7 data.js.
+   ========================================================= */
+
+(() => {
+
+    "use strict";
+
+    const A = window.Aether;
+    const MODULE = "atlas";
+    const VERSION = 1;
+
+    /* =====================================================
+       01 — UTILITIES
+       ===================================================== */
+
+    const uid = () => crypto.randomUUID();
+
+    const now = () => new Date().toISOString();
+
+    const clone = value => structuredClone(value);
+
+    const array = value =>
+        Array.isArray(value) ? value : [];
+
+    const object = value =>
+        value &&
+        typeof value === "object" &&
+        !Array.isArray(value)
+            ? value
+            : {};
+
+    function text(value, fallback = "", max = 100000) {
+
+        return typeof value === "string"
+            ? value.slice(0, max)
+            : fallback;
+
+    }
+
+    function name(value, fallback = "Untitled") {
+
+        return text(value, "", 250).trim() || fallback;
+
+    }
+
+    function number(value, fallback = 0) {
+
+        if (
+            value === null ||
+            value === undefined ||
+            value === ""
+        ) return fallback;
+
+        const result = Number(value);
+
+        return Number.isFinite(result)
+            ? result
+            : fallback;
+
+    }
+
+    function clamp(value, min, max, fallback = min) {
+
+        return Math.max(
+            min,
+            Math.min(max, number(value, fallback))
+        );
+
+    }
+
+    function integer(value, min, max, fallback = 0) {
+
+        return Math.round(
+            clamp(value, min, max, fallback)
+        );
+
+    }
+
+    function id(value) {
+
+        return (
+            typeof value === "string" &&
+            /^[a-zA-Z0-9_-]{1,200}$/.test(value)
+        ) ? value : uid();
+
+    }
+
+    function reference(value) {
+
+        return (
+            typeof value === "string" &&
+            /^[a-zA-Z0-9_-]{1,200}$/.test(value)
+        ) ? value : null;
+
+    }
+
+    function references(values) {
+
+        return [...new Set(
+            array(values)
+                .map(reference)
+                .filter(Boolean)
+        )];
+
+    }
+
+    function color(value, fallback = "#718c59") {
+
+        return (
+            typeof value === "string" &&
+            /^#[0-9a-f]{6}$/i.test(value)
+        ) ? value : fallback;
+
+    }
+
+    function choice(value, options, fallback) {
+
+        return options.includes(value)
+            ? value
+            : fallback;
+
+    }
+
+    function boolean(value, fallback = true) {
+
+        return typeof value === "boolean"
+            ? value
+            : fallback;
+
+    }
+
+    function date(value) {
+
+        if (
+            typeof value === "string" &&
+            Number.isFinite(Date.parse(value))
+        ) {
+
+            return value;
+
+        }
+
+        return now();
+
+    }
+
+    function unique(items) {
+
+        const seen = new Set();
+
+        return items.filter(item => {
+
+            if (seen.has(item.id)) {
+
+                return false;
+
+            }
+
+            seen.add(item.id);
+
+            return true;
+
+        });
+
+    }
+
+    function imageSource(value) {
+
+        if (typeof value !== "string") {
+
+            return "";
+
+        }
+
+        const allowed =
+            /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i;
+
+        return allowed.test(value)
+            ? value
+            : "";
+
+    }
+
+    /* =====================================================
+       02 — CONFIGURATION
+       ===================================================== */
+
+    const ATLAS_CONFIG = Object.freeze({
+
+        version: "3.0.0",
+
+        schemaVersion: VERSION,
+
+        coordinateLimit: 1000000,
+
+        maxElevation: 30,
+
+        perspectives: [
+
+            "2d",
+            "2.5d"
+
+        ],
+
+        elevationModes: [
+
+            "terraced",
+            "blended"
+
+        ],
+
+        territoryTypes: [
+
+            "Political",
+            "Religious",
+            "Cultural",
+            "Linguistic",
+            "Economic",
+            "Military",
+            "Custom"
+
+        ],
+
+        assetTypes: [
+
+            "Texture",
+            "Mountain",
+            "Vegetation",
+            "Settlement",
+            "Landmark",
+            "Decoration",
+            "Other"
+
+        ],
+
+        settlementTypes: [
+
+            "Capital",
+            "City",
+            "Town",
+            "Village",
+            "Fortress",
+            "Port",
+            "Ruins",
+            "Landmark"
+
+        ],
+
+        pathTypes: [
+
+            "road",
+            "river",
+            "bridge"
+
+        ],
+
+        fonts: [
+
+            "Cormorant Garamond",
+            "Jost",
+            "Cinzel",
+            "Libre Baskerville",
+            "IM Fell English",
+            "Great Vibes",
+            "JetBrains Mono"
+
+        ]
+
+    });
+
+    /* =====================================================
+       03 — DEFAULT TERRAINS
+       ===================================================== */
+
+    function createTerrains() {
+
+        return [
+
+            ["grassland", "Grassland", "#718c59"],
+            ["forest", "Forest", "#345c46"],
+            ["desert", "Desert", "#c5a473"],
+            ["mountain", "Mountain", "#777d80"],
+            ["snow", "Snow", "#d0dddd"],
+            ["tundra", "Tundra", "#969e89"],
+            ["swamp", "Swamp", "#596951"],
+            ["ocean", "Ocean", "#254f68"],
+            ["shallows", "Shallow water", "#49888d"],
+            ["volcanic", "Volcanic", "#55474a"]
+
+        ].map(([id, name, color]) => ({
+
+            id,
+            name,
+            color,
+
+            variants: []
+
+        }));
+
+    }
+
+    function createLayers() {
+
+        return {
+
+            terrain: true,
+            elevation: true,
+            assets: true,
+            infrastructure: true,
+            territories: true,
+            settlements: true,
+            labels: true,
+            fog: true
+
+        };
+
+    }
+
+    function createAtlas() {
+
+        return {
+
+            version: VERSION,
+
+            maps: [],
+
+            terrains: createTerrains(),
+
+            assets: [],
+
+            folders: [],
+
+            preferences: {
+
+                lastMapId: null
+
+            }
+
+        };
+
+    }
+
+    /* =====================================================
+       04 — COORDINATES
+       ===================================================== */
+
+    function coordinate(value) {
+
+        return integer(
+
+            value,
+
+            -ATLAS_CONFIG.coordinateLimit,
+
+            ATLAS_CONFIG.coordinateLimit,
+
+            0
+
+        );
+
+    }
+
+    function coordinateKey(q, r) {
+
+        return `${q},${r}`;
+
+    }
+
+    function validCoordinateKey(value) {
+
+        if (
+            typeof value !== "string" ||
+            !/^-?\d+,-?\d+$/.test(value)
+        ) return false;
+
+        const [q, r] = value.split(",").map(Number);
+
+        return (
+
+            Number.isSafeInteger(q) &&
+            Number.isSafeInteger(r) &&
+
+            Math.abs(q) <=
+                ATLAS_CONFIG.coordinateLimit &&
+
+            Math.abs(r) <=
+                ATLAS_CONFIG.coordinateLimit
+
+        );
+
+    }
+
+    /* =====================================================
+       05 — TERRAIN NORMALIZATION
+       ===================================================== */
+
+    function normalizeVariant(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            name: name(source.name, "Texture"),
+
+            assetId: reference(source.assetId)
+
+        };
+
+    }
+
+    function normalizeTerrain(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            name: name(source.name, "Terrain"),
+
+            color: color(source.color),
+
+            variants: unique(
+
+                array(source.variants)
+                    .map(normalizeVariant)
+                    .filter(item => item.assetId)
+
+            )
+
+        };
+
+    }
+
+    /* =====================================================
+       06 — ASSET NORMALIZATION
+       ===================================================== */
+
+    function normalizeAsset(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            name: name(source.name, "Asset"),
+
+            type: choice(
+
+                source.type,
+
+                ATLAS_CONFIG.assetTypes,
+
+                "Other"
+
+            ),
+
+            src: imageSource(source.src),
+
+            createdAt: date(source.createdAt)
+
+        };
+
+    }
+
+    function normalizePlacement(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            assetId: reference(source.assetId),
+
+            scale: clamp(
+                source.scale,
+                0.1,
+                10,
+                1
+            ),
+
+            rotation: number(
+                source.rotation,
+                0
+            ),
+
+            opacity: clamp(
+                source.opacity,
+                0,
+                1,
+                1
+            ),
+
+            offsetX: number(
+                source.offsetX,
+                0
+            ),
+
+            offsetY: number(
+                source.offsetY,
+                0
+            ),
+
+            anchor: choice(
+
+                source.anchor,
+
+                ["bottom", "center"],
+
+                "bottom"
+
+            )
+
+        };
+
+    }
+
+    /* =====================================================
+       07 — HEXAGONAL TILE NORMALIZATION
+       ===================================================== */
+
+    function normalizeTile(raw, q, r) {
+
+        const source = object(raw);
+
+        return {
+
+            q: coordinate(q),
+
+            r: coordinate(r),
+
+            terrainId:
+                reference(source.terrainId) ||
+                "grassland",
+
+            variantId:
+                reference(source.variantId) ||
+                "",
+
+            elevation: clamp(
+
+                source.elevation,
+
+                0,
+
+                ATLAS_CONFIG.maxElevation,
+
+                0
+
+            ),
+
+            elevationMode: choice(
+
+                source.elevationMode,
+
+                ATLAS_CONFIG.elevationModes,
+
+                "terraced"
+
+            ),
+
+            assets: unique(
+
+                array(source.assets)
+                    .map(normalizePlacement)
+                    .filter(item => item.assetId)
+
+            ),
+
+            claims: references(source.claims),
+
+            hiddenFrom: references(source.hiddenFrom),
+
+            articleId: reference(source.articleId),
+
+            name: text(source.name, "", 250),
+
+            notes: text(source.notes)
+
+        };
+
+    }
+
+    function normalizeTiles(raw) {
+
+        const result = {};
+
+        Object.entries(object(raw))
+            .forEach(([key, value]) => {
+
+                if (!validCoordinateKey(key)) {
+
+                    return;
+
+                }
+
+                const [q, r] =
+                    key.split(",").map(Number);
+
+                const tile = normalizeTile(
+
+                    value,
+
+                    q,
+
+                    r
+
+                );
+
+                result[coordinateKey(q, r)] = tile;
+
+            });
+
+        return result;
+
+    }
+
+    /* =====================================================
+       08 — INFRASTRUCTURE
+       ===================================================== */
+
+    function normalizePath(raw) {
+
+        const source = object(raw);
+
+        const type = choice(
+
+            source.type,
+
+            ATLAS_CONFIG.pathTypes,
+
+            "road"
+
+        );
+
+        const defaults = {
+
+            road: "#d0b38a",
+
+            river: "#66b5ce",
+
+            bridge: "#e4d3b6"
+
+        };
+
+        return {
+
+            id: id(source.id),
+
+            name: text(source.name, "", 250),
+
+            type,
+
+            points: array(source.points)
+                .filter(point =>
+
+                    point &&
+                    Number.isSafeInteger(point.q) &&
+                    Number.isSafeInteger(point.r)
+
+                )
+                .map(point => ({
+
+                    q: coordinate(point.q),
+
+                    r: coordinate(point.r)
+
+                })),
+
+            color: color(
+
+                source.color,
+
+                defaults[type]
+
+            ),
+
+            width: clamp(
+
+                source.width,
+
+                0.5,
+
+                20,
+
+                type === "river" ? 4 : 3
+
+            )
+
+        };
+
+    }
+
+    /* =====================================================
+       09 — GEOGRAPHICAL LABELS
+       ===================================================== */
+
+    function normalizeLabel(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            q: coordinate(source.q),
+
+            r: coordinate(source.r),
+
+            text: name(source.text, "Label"),
+
+            font: choice(
+
+                source.font,
+
+                ATLAS_CONFIG.fonts,
+
+                "Cormorant Garamond"
+
+            ),
+
+            size: clamp(
+                source.size,
+                5,
+                200,
+                22
+            ),
+
+            color: color(
+                source.color,
+                "#eee5d6"
+            ),
+
+            weight: integer(
+                source.weight,
+                100,
+                900,
+                400
+            ),
+
+            rotation: number(
+                source.rotation,
+                0
+            ),
+
+            offsetX: number(
+                source.offsetX,
+                0
+            ),
+
+            offsetY: number(
+                source.offsetY,
+                0
+            ),
+
+            opacity: clamp(
+                source.opacity,
+                0,
+                1,
+                1
+            )
+
+        };
+
+    }
+
+    /* =====================================================
+       10 — SETTLEMENTS
+       ===================================================== */
+
+    function normalizeSettlement(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            q: coordinate(source.q),
+
+            r: coordinate(source.r),
+
+            name: name(
+                source.name,
+                "Unnamed settlement"
+            ),
+
+            type: choice(
+
+                source.type,
+
+                ATLAS_CONFIG.settlementTypes,
+
+                "City"
+
+            ),
+
+            color: color(
+
+                source.color,
+
+                "#e6bd8b"
+
+            ),
+
+            population:
+
+                source.population === null ||
+                source.population === undefined ||
+                source.population === ""
+
+                    ? null
+
+                    : integer(
+
+                        source.population,
+
+                        0,
+
+                        Number.MAX_SAFE_INTEGER,
+
+                        0
+
+                    ),
+
+            articleId: reference(source.articleId),
+
+            notes: text(source.notes)
+
+        };
+
+    }
+
+    /* =====================================================
+       11 — TERRITORIAL LAYERS
+       ===================================================== */
+
+    function normalizeTerritory(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            name: name(source.name, "Territory"),
+
+            type: choice(
+
+                source.type,
+
+                ATLAS_CONFIG.territoryTypes,
+
+                "Political"
+
+            ),
+
+            color: color(
+
+                source.color,
+
+                "#b88b58"
+
+            ),
+
+            opacity: clamp(
+
+                source.opacity,
+
+                0,
+
+                1,
+
+                0.35
+
+            ),
+
+            visible: boolean(
+
+                source.visible,
+
+                true
+
+            ),
+
+            articleId: reference(source.articleId)
+
+        };
+
+    }
+
+    /* =====================================================
+       12 — CIVILIZATION KNOWLEDGE LAYERS
+       ===================================================== */
+
+    function normalizeCivilization(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            name: name(
+
+                source.name,
+
+                "Civilization"
+
+            ),
+
+            articleId: reference(source.articleId)
+
+        };
+
+    }
+
+    /* =====================================================
+       13 — SNAPSHOT CONTENT
+       ===================================================== */
+
+    function createContent() {
+
+        return {
+
+            tiles: {
+
+                "0,0": normalizeTile({}, 0, 0)
+
+            },
+
+            paths: [],
+
+            labels: [],
+
+            settlements: []
+
+        };
+
+    }
+
+    function normalizeContent(raw) {
+
+        const source = object(raw);
+
+        const tiles = normalizeTiles(
+
+            source.tiles === undefined
+
+                ? createContent().tiles
+
+                : source.tiles
+
+        );
+
+        const exists = point =>
+
+            Object.prototype.hasOwnProperty.call(
+
+                tiles,
+
+                coordinateKey(point.q, point.r)
+
+            );
+
+        return {
+
+            tiles,
+
+            paths: unique(
+
+                array(source.paths)
+
+                    .map(normalizePath)
+
+                    .filter(path =>
+
+                        path.points.length >= 2 &&
+
+                        path.points.every(exists)
+
+                    )
+
+            ),
+
+            labels: unique(
+
+                array(source.labels)
+
+                    .map(normalizeLabel)
+
+                    .filter(exists)
+
+            ),
+
+            settlements: unique(
+
+                array(source.settlements)
+
+                    .map(normalizeSettlement)
+
+                    .filter(exists)
+
+            )
+
+        };
+
+    }
+
+    /* =====================================================
+       14 — HISTORICAL SNAPSHOTS
+       ===================================================== */
+
+    function createSnapshot() {
+
+        return {
+
+            id: uid(),
+
+            name: "Foundation",
+
+            date: 0,
+
+            calendarId: null,
+
+            chronicleEventId: null,
+
+            content: createContent()
+
+        };
+
+    }
+
+    function normalizeSnapshot(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            name: name(
+
+                source.name,
+
+                "Historical state"
+
+            ),
+
+            date: number(
+
+                source.date,
+
+                0
+
+            ),
+
+            calendarId: reference(
+
+                source.calendarId
+
+            ),
+
+            chronicleEventId: reference(
+
+                source.chronicleEventId
+
+            ),
+
+            content: normalizeContent(
+
+                source.content
+
+            )
+
+        };
+
+    }
+
+    /* =====================================================
+       15 — CAMERA BOOKMARKS
+       ===================================================== */
+
+    function normalizeCamera(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            x: number(source.x, 0),
+
+            y: number(source.y, 0),
+
+            zoom: clamp(
+
+                source.zoom,
+
+                0.08,
+
+                8,
+
+                1
+
+            )
+
+        };
+
+    }
+
+    function normalizeBookmark(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            name: name(
+
+                source.name,
+
+                "Map view"
+
+            ),
+
+            camera: normalizeCamera(
+
+                source.camera
+
+            ),
+
+            perspective: choice(
+
+                source.perspective,
+
+                ATLAS_CONFIG.perspectives,
+
+                "2d"
+
+            ),
+
+            snapshotId: reference(
+
+                source.snapshotId
+
+            ),
+
+            civilizationId: reference(
+
+                source.civilizationId
+
+            ) || ""
+
+        };
+
+    }
+
+    /* =====================================================
+       16 — MAP NORMALIZATION
+       ===================================================== */
+
+    function normalizeMap(raw) {
+
+        const source = object(raw);
+
+        const snapshots = unique(
+
+            array(source.snapshots)
+                .map(normalizeSnapshot)
+
+        );
+
+        if (!snapshots.length) {
+
+            snapshots.push(createSnapshot());
+
+        }
+
+        const layers = createLayers();
+
+        Object.keys(layers).forEach(key => {
+
+            layers[key] = boolean(
+
+                source.layers?.[key],
+
+                true
+
+            );
+
+        });
+
+        const levels = [
+
+            ...new Set(
+
+                array(source.elevationLevels)
+
+                    .map(value => integer(
+
+                        value,
+
+                        0,
+
+                        ATLAS_CONFIG.maxElevation,
+
+                        0
+
+                    ))
+
+            )
+
+        ].sort((a, b) => a - b);
+
+        if (!levels.length) {
+
+            levels.push(
+
+                0, 1, 2, 3, 4, 5,
+
+                6, 7, 8, 9, 10
+
+            );
+
+        }
+
+        if (!levels.includes(0)) {
+
+            levels.unshift(0);
+
+        }
+
+        const activeSnapshotId =
+
+            snapshots.some(item =>
+
+                item.id === source.activeSnapshotId
+
+            )
+
+                ? source.activeSnapshotId
+
+                : snapshots[0].id;
+
+        return {
+
+            id: id(source.id),
+
+            name: name(source.name, "Unnamed map"),
+
+            description: text(source.description),
+
+            createdAt: date(source.createdAt),
+
+            updatedAt: date(source.updatedAt),
+
+            folderId: reference(source.folderId),
+
+            parentMapId: reference(source.parentMapId),
+
+            parentSnapshotId: reference(
+
+                source.parentSnapshotId
+
+            ),
+
+            parentTiles: [
+
+                ...new Set(
+
+                    array(source.parentTiles)
+
+                        .filter(validCoordinateKey)
+
+                )
+
+            ],
+
+            articleId: reference(source.articleId),
+
+            scale: clamp(
+
+                source.scale,
+
+                0.001,
+
+                Number.MAX_SAFE_INTEGER,
+
+                100
+
+            ),
+
+            scaleUnit: name(
+
+                source.scaleUnit,
+
+                "km"
+
+            ).slice(0, 40),
+
+            perspective: choice(
+
+                source.perspective,
+
+                ATLAS_CONFIG.perspectives,
+
+                "2d"
+
+            ),
+
+            background: color(
+
+                source.background,
+
+                "#101c25"
+
+            ),
+
+            grid: boolean(source.grid, true),
+
+            elevationLevels: levels,
+
+            layers,
+
+            territories: unique(
+
+                array(source.territories)
+
+                    .map(normalizeTerritory)
+
+            ),
+
+            civilizations: unique(
+
+                array(source.civilizations)
+
+                    .map(normalizeCivilization)
+
+            ),
+
+            bookmarks: unique(
+
+                array(source.bookmarks)
+
+                    .map(normalizeBookmark)
+
+            ),
+
+            activeSnapshotId,
+
+            snapshots
+
+        };
+
+    }
+
+    /* =====================================================
+       17 — MAP FOLDERS
+       ===================================================== */
+
+    function normalizeFolder(raw) {
+
+        const source = object(raw);
+
+        return {
+
+            id: id(source.id),
+
+            name: name(source.name, "Folder")
+
+        };
+
+    }
+
+    /* =====================================================
+       18 — INTERNAL REFERENCE INTEGRITY
+       ===================================================== */
+
+    function repairReferences(module) {
+
+        const assets = new Set(
+
+            module.assets.map(item => item.id)
+
+        );
+
+        const terrains = new Map(
+
+            module.terrains.map(item => [
+
+                item.id,
+
+                item
+
+            ])
+
+        );
+
+        const maps = new Map(
+
+            module.maps.map(item => [
+
+                item.id,
+
+                item
+
+            ])
+
+        );
+
+        const folders = new Set(
+
+            module.folders.map(item => item.id)
+
+        );
+
+        const fallbackTerrain =
+
+            terrains.has("grassland")
+
+                ? "grassland"
+
+                : module.terrains[0].id;
+
+        module.terrains.forEach(terrain => {
+
+            terrain.variants =
+
+                terrain.variants.filter(variant =>
+
+                    assets.has(variant.assetId)
+
+                );
+
+        });
+
+        module.maps.forEach(map => {
+
+            if (!folders.has(map.folderId)) {
+
+                map.folderId = null;
+
+            }
+
+            if (
+
+                !maps.has(map.parentMapId) ||
+
+                map.parentMapId === map.id
+
+            ) {
+
+                map.parentMapId = null;
+
+                map.parentSnapshotId = null;
+
+                map.parentTiles = [];
+
+            }
+
+            const territoryIds = new Set(
+
+                map.territories.map(item => item.id)
+
+            );
+
+            const civilizationIds = new Set(
+
+                map.civilizations.map(item => item.id)
+
+            );
+
+            const snapshotIds = new Set(
+
+                map.snapshots.map(item => item.id)
+
+            );
+
+            map.bookmarks = map.bookmarks.filter(
+
+                item => snapshotIds.has(item.snapshotId)
+
+            );
+
+            map.bookmarks.forEach(bookmark => {
+
+                if (
+
+                    !civilizationIds.has(
+
+                        bookmark.civilizationId
+
+                    )
+
+                ) {
+
+                    bookmark.civilizationId = "";
+
+                }
+
+            });
+
+            map.snapshots.forEach(snapshot => {
+
+                Object.values(snapshot.content.tiles)
+
+                    .forEach(tile => {
+
+                        if (!terrains.has(tile.terrainId)) {
+
+                            tile.terrainId = fallbackTerrain;
+
+                        }
+
+                        const terrain = terrains.get(
+
+                            tile.terrainId
+
+                        );
+
+                        if (
+
+                            !terrain.variants.some(
+
+                                item => item.id ===
+
+                                    tile.variantId
+
+                            )
+
+                        ) {
+
+                            tile.variantId = "";
+
+                        }
+
+                        tile.assets = tile.assets.filter(
+
+                            item => assets.has(item.assetId)
+
+                        );
+
+                        tile.claims = tile.claims.filter(
+
+                            id => territoryIds.has(id)
+
+                        );
+
+                        tile.hiddenFrom =
+
+                            tile.hiddenFrom.filter(
+
+                                id => civilizationIds.has(id)
+
+                            );
+
+                    });
+
+            });
+
+        });
+
+        /*
+           Prevent circular parent-map hierarchies.
+        */
+
+        module.maps.forEach(map => {
+
+            const visited = new Set([map.id]);
+
+            let current = map;
+
+            while (current.parentMapId) {
+
+                if (visited.has(current.parentMapId)) {
+
+                    map.parentMapId = null;
+
+                    map.parentSnapshotId = null;
+
+                    map.parentTiles = [];
+
+                    break;
+
+                }
+
+                visited.add(current.parentMapId);
+
+                current = maps.get(current.parentMapId);
+
+                if (!current) break;
+
+            }
+
+        });
+
+        if (
+
+            !maps.has(
+
+                module.preferences.lastMapId
+
+            )
+
+        ) {
+
+            module.preferences.lastMapId = null;
+
+        }
+
+        return module;
+
+    }
+
+    /* =====================================================
+       19 — COMPLETE MODULE NORMALIZATION
+       ===================================================== */
+
+    function normalizeAtlas(raw) {
+
+        const source = object(raw);
+
+        const terrains = unique(
+
+            array(source.terrains)
+
+                .map(normalizeTerrain)
+
+        );
+
+        if (!terrains.length) {
+
+            terrains.push(...createTerrains());
+
+        }
+
+        const module = {
+
+            version: VERSION,
+
+            maps: unique(
+
+                array(source.maps)
+
+                    .map(normalizeMap)
+
+            ),
+
+            terrains,
+
+            assets: unique(
+
+                array(source.assets)
+
+                    .map(normalizeAsset)
+
+                    .filter(item => item.src)
+
+            ),
+
+            folders: unique(
+
+                array(source.folders)
+
+                    .map(normalizeFolder)
+
+            ),
+
+            preferences: {
+
+                lastMapId: reference(
+
+                    source.preferences?.lastMapId
+
+                )
+
+            }
+
+        };
+
+        return repairReferences(module);
+
+    }
+
+    /* =====================================================
+       20 — VALIDATION
+       ===================================================== */
+
+    function validateAtlas(module) {
+
+        function assert(condition, message) {
+
+            if (!condition) {
+
+                throw new Error(
+
+                    "Atlas: " + message
+
+                );
+
+            }
+
+        }
+
+        function validateCollection(items, label) {
+
+            assert(
+
+                Array.isArray(items),
+
+                `Invalid ${label} collection.`
+
+            );
+
+            const ids = new Set();
+
+            items.forEach(item => {
+
+                assert(
+
+                    item && reference(item.id),
+
+                    `Invalid ${label} ID.`
+
+                );
+
+                assert(
+
+                    !ids.has(item.id),
+
+                    `Duplicate ${label} ID.`
+
+                );
+
+                ids.add(item.id);
+
+            });
+
+        }
+
+        assert(
+
+            module && typeof module === "object",
+
+            "Missing module."
+
+        );
+
+        assert(
+
+            module.version === VERSION,
+
+            "Unsupported Atlas schema."
+
+        );
+
+        validateCollection(module.maps, "map");
+
+        validateCollection(module.terrains, "terrain");
+
+        validateCollection(module.assets, "asset");
+
+        validateCollection(module.folders, "folder");
+
+        assert(
+
+            module.terrains.length > 0,
+
+            "At least one terrain is required."
+
+        );
+
+        module.terrains.forEach(terrain => {
+
+            validateCollection(
+
+                terrain.variants,
+
+                "terrain variant"
+
+            );
+
+            assert(
+
+                /^#[0-9a-f]{6}$/i.test(terrain.color),
+
+                "Invalid terrain colour."
+
+            );
+
+        });
+
+        module.assets.forEach(asset => {
+
+            assert(
+
+                imageSource(asset.src),
+
+                "Unsupported asset image."
+
+            );
+
+        });
+
+        module.maps.forEach(map => {
+
+            validateCollection(
+
+                map.snapshots,
+
+                "historical state"
+
+            );
+
+            validateCollection(
+
+                map.territories,
+
+                "territory"
+
+            );
+
+            validateCollection(
+
+                map.civilizations,
+
+                "civilization"
+
+            );
+
+            validateCollection(
+
+                map.bookmarks,
+
+                "bookmark"
+
+            );
+
+            assert(
+
+                map.snapshots.length > 0,
+
+                "Map has no historical states."
+
+            );
+
+            assert(
+
+                map.snapshots.some(item =>
+
+                    item.id === map.activeSnapshotId
+
+                ),
+
+                "Invalid active historical state."
+
+            );
+
+            assert(
+
+                Number.isFinite(map.scale) &&
+
+                map.scale > 0,
+
+                "Invalid map scale."
+
+            );
+
+            map.snapshots.forEach(snapshot => {
+
+                const content = snapshot.content;
+
+                assert(
+
+                    content &&
+
+                    content.tiles &&
+
+                    typeof content.tiles === "object",
+
+                    "Invalid map content."
+
+                );
+
+                validateCollection(
+
+                    content.paths,
+
+                    "infrastructure"
+
+                );
+
+                validateCollection(
+
+                    content.labels,
+
+                    "label"
+
+                );
+
+                validateCollection(
+
+                    content.settlements,
+
+                    "settlement"
+
+                );
+
+                Object.entries(content.tiles)
+
+                    .forEach(([key, tile]) => {
+
+                        assert(
+
+                            validCoordinateKey(key),
+
+                            "Invalid hex coordinates."
+
+                        );
+
+                        assert(
+
+                            key === coordinateKey(
+
+                                tile.q,
+
+                                tile.r
+
+                            ),
+
+                            "Hex coordinate mismatch."
+
+                        );
+
+                        validateCollection(
+
+                            tile.assets,
+
+                            "asset placement"
+
+                        );
+
+                        assert(
+
+                            Array.isArray(tile.claims),
+
+                            "Invalid territorial claims."
+
+                        );
+
+                        assert(
+
+                            Array.isArray(tile.hiddenFrom),
+
+                            "Invalid knowledge layer."
+
+                        );
+
+                    });
+
+            });
+
+        });
+
+        return true;
+
+    }
+
+    /* =====================================================
+       21 — MODULE REGISTRATION
+       ===================================================== */
+
+    A.data.registerExtension(MODULE, {
+
+        create: createAtlas
+
+    });
+
+    /*
+       Independent registrations ensure that the Atlas
+       app.js extension can register its own factory
+       without replacing normalization or validation.
+    */
+
+    A.data.registerNormalizer(
+
+        "atlas-v30",
+
+        database => {
+
+            database.modules[MODULE] =
+
+                normalizeAtlas(
+
+                    database.modules[MODULE]
+
+                );
+
+        }
+
+    );
+
+    A.data.registerValidator(
+
+        "atlas-v30",
+
+        database => {
+
+            return validateAtlas(
+
+                database.modules[MODULE]
+
+            );
+
+        }
+
+    );
+
+    /* =====================================================
+       22 — BACKUP NAMING
+       ===================================================== */
+
+    A.data.backupFilename = function () {
+
+        const timestamp = now()
+
+            .replace(/[:.]/g, "-")
+
+            .slice(0, 19);
+
+        return `Aether-V3.0-${timestamp}.json`;
+
+    };
+
+    /* =====================================================
+       23 — ATLAS STATISTICS FOUNDATION
+
+       Available to future Codex integrations.
+       ===================================================== */
+
+    function calculateMapStatistics(map, snapshotId) {
+
+        if (!map) return null;
+
+        const snapshot =
+
+            map.snapshots.find(item =>
+
+                item.id === snapshotId
+
+            ) ||
+
+            map.snapshots.find(item =>
+
+                item.id === map.activeSnapshotId
+
+            ) ||
+
+            map.snapshots[0];
+
+        if (!snapshot) return null;
+
+        const content = snapshot.content;
+
+        const tiles = Object.values(content.tiles);
+
+        const terrains = {};
+
+        const territories = {};
+
+        const elevations = {};
+
+        const settlements = {};
+
+        const infrastructure = {};
+
+        let population = 0;
+
+        let populationRecords = 0;
+
+        let contestedTiles = 0;
+
+        let assetPlacements = 0;
+
+        const increment = (target, key, amount = 1) => {
+
+            if (
+
+                ["__proto__", "constructor", "prototype"]
+
+                    .includes(String(key))
+
+            ) return;
+
+            target[key] =
+
+                (target[key] || 0) + amount;
+
+        };
+
+        tiles.forEach(tile => {
+
+            increment(
+
+                terrains,
+
+                tile.terrainId
+
+            );
+
+            increment(
+
+                elevations,
+
+                String(tile.elevation)
+
+            );
+
+            assetPlacements += tile.assets.length;
+
+            const types = new Map();
+
+            tile.claims.forEach(id => {
+
+                increment(territories, id);
+
+                const territory = map.territories.find(
+
+                    item => item.id === id
+
+                );
+
+                if (!territory) return;
+
+                types.set(
+
+                    territory.type,
+
+                    (types.get(territory.type) || 0) + 1
+
+                );
+
+            });
+
+            if (
+
+                [...types.values()].some(
+
+                    count => count > 1
+
+                )
+
+            ) {
+
+                contestedTiles++;
+
+            }
+
+        });
+
+        content.settlements.forEach(item => {
+
+            increment(settlements, item.type);
+
+            if (Number.isFinite(item.population)) {
+
+                population += item.population;
+
+                populationRecords++;
+
+            }
+
+        });
+
+        content.paths.forEach(path => {
+
+            increment(
+
+                infrastructure,
+
+                path.type
+
+            );
+
+        });
+
+        /*
+           Hex area calculation:
+
+           scale = distance between neighboring centers.
+
+           area = sqrt(3) / 2 × scale²
+        */
+
+        const hexArea =
+
+            Math.sqrt(3) / 2 *
+
+            map.scale ** 2;
+
+        return {
+
+            mapId: map.id,
+
+            snapshotId: snapshot.id,
+
+            tileCount: tiles.length,
+
+            hexArea,
+
+            totalArea: hexArea * tiles.length,
+
+            areaUnit: map.scaleUnit + "²",
+
+            terrainDistribution: terrains,
+
+            territoryDistribution: territories,
+
+            elevationDistribution: elevations,
+
+            settlementDistribution: settlements,
+
+            infrastructureDistribution: infrastructure,
+
+            settlementCount:
+
+                content.settlements.length,
+
+            labelCount:
+
+                content.labels.length,
+
+            pathCount:
+
+                content.paths.length,
+
+            assetPlacements,
+
+            contestedTiles,
+
+            population,
+
+            populationRecords,
+
+            historicalStates:
+
+                map.snapshots.length
+
+        };
+
+    }
+
+    /* =====================================================
+       24 — PUBLIC DATA API
+       ===================================================== */
+
+    A.atlasData = {
+
+        version: "3.0.0",
+
+        config: ATLAS_CONFIG,
+
+        create: createAtlas,
+
+        createTerrains,
+
+        createLayers,
+
+        createContent,
+
+        createSnapshot,
+
+        normalize: normalizeAtlas,
+
+        normalizeMap,
+
+        normalizeTile,
+
+        normalizeContent,
+
+        normalizeSnapshot,
+
+        normalizeAsset,
+
+        normalizeTerrain,
+
+        validate: validateAtlas,
+
+        statistics: calculateMapStatistics,
+
+        coordinateKey,
+
+        validCoordinateKey
+
+    };
+
+})();
+
+/* =========================================================
+   END — AETHER V3.0 ATLAS DATA
+
+   Existing Archive and Worldbuilding modules remain intact.
+
+   Future extensions:
+   - Advanced terrain metadata
+   - Geographical statistics
+   - Biome classifications
+   - Climate layers
+   - Historical transitions
+   - Procedural generation parameters
+   ========================================================= */
