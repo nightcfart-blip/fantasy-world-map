@@ -8521,3 +8521,8221 @@
    Advanced layout containers
    ========================================================= */
 
+/* =========================================================
+   AETHER V3.0 — ATLAS
+   Append after the existing V2.7 application.
+   ========================================================= */
+
+(() => {
+
+    "use strict";
+
+    const A = window.Aether;
+    const app = A.app;
+
+    const MODULE = "atlas";
+
+    const $ = selector => document.querySelector(selector);
+    const esc = app.escape;
+    const clone = value => structuredClone(value);
+    const uid = () => crypto.randomUUID();
+    const now = () => new Date().toISOString();
+
+    const clamp = (n, min, max) =>
+        Math.max(min, Math.min(max, n));
+
+    const SIZE = 36;
+
+    const DIRECTIONS = [
+        [1, 0],
+        [1, -1],
+        [0, -1],
+        [-1, 0],
+        [-1, 1],
+        [0, 1]
+    ];
+
+    const TERRITORY_TYPES = [
+        "Political",
+        "Religious",
+        "Cultural",
+        "Linguistic",
+        "Economic",
+        "Military",
+        "Custom"
+    ];
+
+    const ASSET_TYPES = [
+        "Texture",
+        "Mountain",
+        "Vegetation",
+        "Settlement",
+        "Landmark",
+        "Decoration",
+        "Other"
+    ];
+
+    const TOOLS = [
+        ["pan", "✥", "Navigate"],
+        ["select", "◇", "Select"],
+        ["expand", "+", "Expand"],
+        ["terrain", "▧", "Terrain"],
+        ["fill", "▨", "Flood fill"],
+        ["raise", "▲", "Raise"],
+        ["lower", "▼", "Lower"],
+        ["asset", "♧", "Asset"],
+        ["road", "━", "Road"],
+        ["river", "≈", "River"],
+        ["bridge", "═", "Bridge"],
+        ["settlement", "⌂", "Settlement"],
+        ["territory", "⚑", "Territory"],
+        ["claim", "▥", "Contested claim"],
+        ["fog", "◐", "Conceal"],
+        ["reveal", "◑", "Reveal"],
+        ["label", "Aa", "Label"],
+        ["erase", "×", "Erase"]
+    ];
+
+    /* =====================================================
+       01 — MODULE DEFAULTS
+       ===================================================== */
+
+    function defaultTerrains() {
+
+        return [
+            {
+                id: "grassland",
+                name: "Grassland",
+                color: "#718c59",
+                variants: []
+            },
+            {
+                id: "forest",
+                name: "Forest",
+                color: "#345c46",
+                variants: []
+            },
+            {
+                id: "desert",
+                name: "Desert",
+                color: "#c5a473",
+                variants: []
+            },
+            {
+                id: "mountain",
+                name: "Mountain",
+                color: "#777d80",
+                variants: []
+            },
+            {
+                id: "snow",
+                name: "Snow",
+                color: "#d0dddd",
+                variants: []
+            },
+            {
+                id: "tundra",
+                name: "Tundra",
+                color: "#969e89",
+                variants: []
+            },
+            {
+                id: "swamp",
+                name: "Swamp",
+                color: "#596951",
+                variants: []
+            },
+            {
+                id: "ocean",
+                name: "Ocean",
+                color: "#254f68",
+                variants: []
+            },
+            {
+                id: "shallows",
+                name: "Shallow water",
+                color: "#49888d",
+                variants: []
+            },
+            {
+                id: "volcanic",
+                name: "Volcanic",
+                color: "#55474a",
+                variants: []
+            }
+        ];
+
+    }
+
+    function defaults() {
+
+        return {
+            version: 1,
+            maps: [],
+            terrains: defaultTerrains(),
+            assets: [],
+            folders: [],
+            preferences: {
+                lastMapId: null
+            }
+        };
+
+    }
+
+    A.data.registerExtension(MODULE, {
+        create: defaults
+    });
+
+    /* =====================================================
+       02 — EDITOR STATE
+       ===================================================== */
+
+    const state = {
+
+        map: null,
+        snapshotId: null,
+
+        tool: "pan",
+
+        terrainId: "grassland",
+        variantId: "",
+
+        assetId: "",
+        territoryId: "",
+        civilizationId: "",
+
+        brush: 1,
+
+        elevationMode: "terraced",
+        elevationStep: 1,
+
+        selection: new Set(),
+        multiSelect: false,
+
+        clipboard: null,
+
+        undo: [],
+        redo: [],
+
+        pathStart: null,
+
+        camera: {
+            x: 0,
+            y: 0,
+            zoom: 1
+        },
+
+        pointers: new Map(),
+        gesture: null,
+        stroke: null,
+
+        hover: null,
+
+        canvas: null,
+        context: null,
+
+        width: 0,
+        height: 0,
+        dpr: 1,
+
+        resizeObserver: null,
+
+        dirty: false,
+        revision: 0,
+        saveTimer: null,
+        saveQueue: Promise.resolve(),
+
+        frame: null,
+
+        imageCache: new Map(),
+
+        uploadMode: null,
+
+        assetTransform: {
+            scale: 1,
+            rotation: 0,
+            opacity: 1,
+            offsetX: 0,
+            offsetY: 0,
+            anchor: "bottom"
+        }
+
+    };
+
+    function atlas() {
+
+        return app.getModule(MODULE) || defaults();
+
+    }
+
+    function snapshot() {
+
+        return state.map?.snapshots.find(
+            item => item.id === state.snapshotId
+        ) || state.map?.snapshots[0];
+
+    }
+
+    function mapContent() {
+
+        return snapshot()?.content;
+
+    }
+
+    function terrain(id) {
+
+        return atlas().terrains.find(
+            item => item.id === id
+        ) || atlas().terrains[0];
+
+    }
+
+    function asset(id) {
+
+        return atlas().assets.find(
+            item => item.id === id
+        );
+
+    }
+
+    function territory(id) {
+
+        return state.map?.territories.find(
+            item => item.id === id
+        );
+
+    }
+
+    /* =====================================================
+       03 — DATA FACTORIES
+       ===================================================== */
+
+    function createTile(q, r, terrainId = "grassland") {
+
+        return {
+            q,
+            r,
+            terrainId,
+            variantId: "",
+            elevation: 0,
+            elevationMode: "terraced",
+            assets: [],
+            claims: [],
+            hiddenFrom: [],
+            articleId: null,
+            name: "",
+            notes: ""
+        };
+
+    }
+
+    function createContent() {
+
+        return {
+            tiles: {
+                "0,0": createTile(0, 0)
+            },
+            paths: [],
+            labels: [],
+            settlements: []
+        };
+
+    }
+
+    function createMap(name, options = {}) {
+
+        const first = {
+            id: uid(),
+            name: "Foundation",
+            date: 0,
+            calendarId: null,
+            chronicleEventId: null,
+            content: createContent()
+        };
+
+        return {
+
+            id: uid(),
+            name,
+            description: "",
+
+            createdAt: now(),
+            updatedAt: now(),
+
+            folderId: options.folderId || null,
+
+            parentMapId: options.parentMapId || null,
+            parentSnapshotId:
+                options.parentSnapshotId || null,
+
+            parentTiles: options.parentTiles || [],
+
+            articleId: null,
+
+            scale: options.scale || 100,
+            scaleUnit: "km",
+
+            perspective: "2d",
+
+            background: "#101c25",
+
+            grid: true,
+
+            elevationLevels: [
+                0, 1, 2, 3, 4, 5,
+                6, 7, 8, 9, 10
+            ],
+
+            layers: {
+                terrain: true,
+                elevation: true,
+                assets: true,
+                infrastructure: true,
+                territories: true,
+                settlements: true,
+                labels: true,
+                fog: true
+            },
+
+            territories: [],
+            civilizations: [],
+            bookmarks: [],
+
+            activeSnapshotId: first.id,
+
+            snapshots: [first]
+
+        };
+
+    }
+
+    /* =====================================================
+       04 — STORAGE
+       ===================================================== */
+
+    function changeAtlas(updater) {
+
+        return app.updateModule(MODULE, updater);
+
+    }
+
+    function markDirty() {
+
+        state.dirty = true;
+        state.revision++;
+
+        clearTimeout(state.saveTimer);
+
+        const status = $("#atlas-save-status");
+
+        if (status) status.textContent = "Unsaved";
+
+        state.saveTimer = setTimeout(() => {
+
+            saveMap().catch(app.report);
+
+        }, 500);
+
+    }
+
+    function saveMap() {
+
+        clearTimeout(state.saveTimer);
+
+        if (!state.map || !state.dirty) {
+
+            return state.saveQueue;
+
+        }
+
+        const revision = state.revision;
+        const saved = clone(state.map);
+
+        saved.updatedAt = now();
+
+        state.saveQueue = state.saveQueue
+            .catch(() => {})
+            .then(async () => {
+
+                await changeAtlas(module => {
+
+                    const index = module.maps.findIndex(
+                        map => map.id === saved.id
+                    );
+
+                    if (index < 0) {
+
+                        module.maps.push(saved);
+
+                    } else {
+
+                        module.maps[index] = saved;
+
+                    }
+
+                    module.preferences.lastMapId =
+                        saved.id;
+
+                });
+
+                if (
+                    state.map?.id === saved.id &&
+                    state.revision === revision
+                ) {
+
+                    state.dirty = false;
+
+                    const status =
+                        $("#atlas-save-status");
+
+                    if (status) {
+
+                        status.textContent = "Saved";
+
+                    }
+
+                }
+
+            });
+
+        return state.saveQueue;
+
+    }
+
+    window.addEventListener("pagehide", () => {
+
+        if (state.dirty) {
+
+            saveMap().catch(console.error);
+
+        }
+
+    });
+
+    window.addEventListener("beforeunload", event => {
+
+        if (state.dirty) {
+
+            event.preventDefault();
+            event.returnValue = "";
+
+        }
+
+    });
+
+    /* =====================================================
+       05 — SHARED INTERFACE
+       ===================================================== */
+
+    function button(text, action, value = "", extra = "") {
+
+        return `
+            <button type="button"
+                    class="atlas-button ${extra}"
+                    data-atlas-action="${esc(action)}"
+                    data-atlas-value="${esc(value)}">
+                ${esc(text)}
+            </button>
+        `;
+
+    }
+
+    function field(label, name, value = "", type = "text") {
+
+        return `
+            <label class="ae-form-field">
+                <span>${esc(label)}</span>
+                <input class="archive-field"
+                       type="${esc(type)}"
+                       name="${esc(name)}"
+                       value="${esc(String(value))}">
+            </label>
+        `;
+
+    }
+
+    function selectField(label, name, options, current = "") {
+
+        return `
+            <label class="ae-form-field">
+                <span>${esc(label)}</span>
+
+                <select class="archive-select"
+                        name="${esc(name)}">
+
+                    ${options.map(option => `
+                        <option
+                            value="${esc(String(option[0]))}"
+                            ${String(option[0]) ===
+                              String(current) ? "selected" : ""}>
+                            ${esc(String(option[1]))}
+                        </option>
+                    `).join("")}
+
+                </select>
+            </label>
+        `;
+
+    }
+
+    function articleOptions() {
+
+        return [
+            ["", "No linked article"],
+            ...(app.getModule("archive")?.articles || [])
+                .map(article => [
+                    article.id,
+                    article.name
+                ])
+        ];
+
+    }
+
+    function modal(title, content, submit = null) {
+
+        const dialog = $("#atlas-dialog");
+
+        dialog.innerHTML = `
+            <form class="archive-dialog-inner">
+
+                <header class="archive-dialog-header">
+
+                    <div class="archive-dialog-title-row">
+                        <span class="archive-eyebrow">
+                            Aether / Atlas
+                        </span>
+
+                        ${button("×", "close-dialog")}
+                    </div>
+
+                    <h2>${esc(title)}</h2>
+
+                </header>
+
+                <div class="archive-dialog-body">
+                    ${content}
+                </div>
+
+                <footer class="archive-dialog-footer">
+
+                    ${button(
+                        submit ? "Cancel" : "Close",
+                        "close-dialog"
+                    )}
+
+                    ${submit ? `
+                        <button type="submit"
+                                class="archive-button is-primary">
+                            Save
+                        </button>
+                    ` : ""}
+
+                </footer>
+
+            </form>
+        `;
+
+        dialog.querySelector("form")
+            .addEventListener("submit", async event => {
+
+                event.preventDefault();
+
+                if (!submit) return;
+
+                const values = Object.fromEntries(
+                    new FormData(event.currentTarget)
+                );
+
+                try {
+
+                    await submit(values);
+                    closeModal();
+
+                } catch (error) {
+
+                    app.report(error);
+
+                }
+
+            });
+
+        if (!dialog.open) dialog.showModal();
+
+    }
+
+    function closeModal() {
+
+        const dialog = $("#atlas-dialog");
+
+        if (dialog?.open) dialog.close();
+
+    }
+
+    function ask(title, description, callback) {
+
+        modal(
+            title,
+            `<p>${esc(description)}</p>`,
+            callback
+        );
+
+    }
+
+    function requiredName(value) {
+
+        const name = String(value || "").trim();
+
+        if (!name) {
+
+            throw new Error("Please enter a name.");
+
+        }
+
+        return name.slice(0, 250);
+
+    }
+
+    function number(value, fallback = 0) {
+
+        const n = Number(value);
+
+        return Number.isFinite(n) ? n : fallback;
+
+    }
+
+    /* =====================================================
+       06 — MAP LIBRARY
+       ===================================================== */
+
+    function renderLibrary() {
+
+        stopRenderer();
+
+        const module = atlas();
+
+        $("#aether-page-root").innerHTML = `
+
+            <section class="archive-page atlas-library">
+
+                <div class="archive-container atlas-container">
+
+                    <div class="archive-topbar">
+
+                        ${button(
+                            "‹ Worldbuilding",
+                            "hub"
+                        )}
+
+                        <span class="archive-eyebrow">
+                            Aether / V3.0
+                        </span>
+
+                    </div>
+
+                    <header class="archive-heading">
+
+                        <h1>Atlas.</h1>
+
+                        <p>
+                            The geography of an unwritten world.
+                        </p>
+
+                    </header>
+
+                    <div class="atlas-library-toolbar">
+
+                        ${button("+ New map", "new-map")}
+                        ${button("Import", "import-map")}
+                        ${button("Terrains", "terrains")}
+                        ${button("Assets", "assets")}
+                        ${button("+ Folder", "new-folder")}
+
+                    </div>
+
+                    <div class="atlas-library-stats">
+
+                        <div>
+                            <strong>${module.maps.length}</strong>
+                            <span>Maps</span>
+                        </div>
+
+                        <div>
+                            <strong>${module.terrains.length}</strong>
+                            <span>Terrains</span>
+                        </div>
+
+                        <div>
+                            <strong>${module.assets.length}</strong>
+                            <span>Assets</span>
+                        </div>
+
+                    </div>
+
+                    ${renderMapGroup(
+                        "World maps",
+                        module.maps.filter(
+                            map => !map.folderId &&
+                                   !map.parentMapId
+                        )
+                    )}
+
+                    ${module.folders.map(folder => `
+
+                        <div class="atlas-library-folder">
+
+                            <div class="atlas-section-heading">
+
+                                <h2>${esc(folder.name)}</h2>
+
+                                ${button(
+                                    "Rename",
+                                    "rename-folder",
+                                    folder.id
+                                )}
+
+                                ${button(
+                                    "×",
+                                    "delete-folder",
+                                    folder.id
+                                )}
+
+                            </div>
+
+                            ${renderMapGroup(
+                                "",
+                                module.maps.filter(
+                                    map => map.folderId ===
+                                           folder.id &&
+                                           !map.parentMapId
+                                )
+                            )}
+
+                        </div>
+
+                    `).join("")}
+
+                    ${renderMapGroup(
+                        "Regional maps",
+                        module.maps.filter(
+                            map => map.parentMapId
+                        )
+                    )}
+
+                    ${!module.maps.length ? `
+
+                        <div class="archive-empty">
+
+                            <div class="archive-empty-symbol">
+                                ◇
+                            </div>
+
+                            <h3>Beyond the horizon.</h3>
+
+                            <p>
+                                Begin with a single hexagon
+                                and shape your world.
+                            </p>
+
+                        </div>
+
+                    ` : ""}
+
+                </div>
+
+            </section>
+
+        `;
+
+    }
+
+    function renderMapGroup(title, maps) {
+
+        if (!maps.length) return "";
+
+        return `
+
+            ${title ? `
+                <h2 class="atlas-library-heading">
+                    ${esc(title)}
+                </h2>
+            ` : ""}
+
+            <div class="atlas-map-grid">
+
+                ${maps.map(map => {
+
+                    const snap =
+                        map.snapshots.find(
+                            item => item.id ===
+                                    map.activeSnapshotId
+                        ) || map.snapshots[0];
+
+                    const count = Object.keys(
+                        snap.content.tiles
+                    ).length;
+
+                    return `
+
+                        <article class="atlas-map-card">
+
+                            <button class="atlas-map-cover"
+                                    data-atlas-action="open-map"
+                                    data-atlas-value="${esc(map.id)}">
+
+                                ${miniature(map)}
+
+                                <div class="atlas-map-cover-text">
+
+                                    <span>
+                                        ${map.parentMapId
+                                            ? "Regional atlas"
+                                            : "World atlas"}
+                                    </span>
+
+                                    <h3>${esc(map.name)}</h3>
+
+                                </div>
+
+                            </button>
+
+                            <div class="atlas-map-card-footer">
+
+                                <span>
+                                    ${count} hexes ·
+                                    ${map.snapshots.length} states
+                                </span>
+
+                                ${button(
+                                    "···",
+                                    "map-options",
+                                    map.id
+                                )}
+
+                            </div>
+
+                        </article>
+
+                    `;
+
+                }).join("")}
+
+            </div>
+
+        `;
+
+    }
+
+    function miniature(map) {
+
+        const content = (
+            map.snapshots.find(
+                item => item.id === map.activeSnapshotId
+            ) || map.snapshots[0]
+        ).content;
+
+        const tiles = Object.values(content.tiles);
+
+        if (!tiles.length) return "";
+
+        const points = tiles.map(tile => {
+
+            const p = hexCenter(tile.q, tile.r);
+
+            return { ...p, tile };
+
+        });
+
+        const minX = Math.min(
+            ...points.map(p => p.x)
+        ) - SIZE;
+
+        const minY = Math.min(
+            ...points.map(p => p.y)
+        ) - SIZE;
+
+        const maxX = Math.max(
+            ...points.map(p => p.x)
+        ) + SIZE;
+
+        const maxY = Math.max(
+            ...points.map(p => p.y)
+        ) + SIZE;
+
+        return `
+
+            <svg viewBox="${minX} ${minY}
+                          ${maxX - minX}
+                          ${maxY - minY}"
+                 class="atlas-miniature"
+                 aria-hidden="true">
+
+                ${points.map(p => {
+
+                    const color =
+                        terrain(p.tile.terrainId)?.color ||
+                        "#718c59";
+
+                    const vertices = hexVertices(
+                        p.x,
+                        p.y,
+                        SIZE
+                    ).map(v =>
+                        `${v.x},${v.y}`
+                    ).join(" ");
+
+                    return `
+                        <polygon
+                            points="${vertices}"
+                            fill="${esc(color)}"
+                            stroke="#15232d"
+                            stroke-width="1">
+                        </polygon>
+                    `;
+
+                }).join("")}
+
+            </svg>
+
+        `;
+
+    }
+
+    function newMapDialog(options = {}) {
+
+        modal(
+
+            options.parentMapId
+                ? "New regional map"
+                : "New world map",
+
+            field("Map name", "name") +
+
+            field(
+                "Distance between hex centers",
+                "scale",
+                options.scale || 100,
+                "number"
+            ) +
+
+            selectField(
+                "Folder",
+                "folderId",
+                [
+                    ["", "Unsorted"],
+                    ...atlas().folders.map(folder => [
+                        folder.id,
+                        folder.name
+                    ])
+                ]
+            ),
+
+            async values => {
+
+                const map = createMap(
+                    requiredName(values.name),
+                    {
+                        ...options,
+                        scale: Math.max(
+                            0.001,
+                            number(values.scale, 100)
+                        ),
+                        folderId: values.folderId
+                    }
+                );
+
+                await changeAtlas(module => {
+
+                    module.maps.push(map);
+
+                });
+
+                await openMap(map.id);
+
+            }
+
+        );
+
+    }
+
+    function mapOptions(id) {
+
+        const map = atlas().maps.find(
+            item => item.id === id
+        );
+
+        if (!map) return;
+
+        modal(
+            map.name,
+            `<div class="archive-action-list">
+
+                ${button("Open", "open-map", id)}
+                ${button("Rename & organize", "rename-map", id)}
+                ${button("Duplicate", "duplicate-map", id)}
+                ${button("Export JSON", "export-map-id", id)}
+                ${button("Delete", "delete-map", id, "is-danger")}
+
+            </div>`
+        );
+
+    }
+
+    function renameMap(id) {
+
+        const map = atlas().maps.find(
+            item => item.id === id
+        );
+
+        if (!map) return;
+
+        modal(
+            "Map information",
+
+            field("Name", "name", map.name) +
+
+            field(
+                "Description",
+                "description",
+                map.description
+            ) +
+
+            selectField(
+                "Folder",
+                "folderId",
+                [
+                    ["", "Unsorted"],
+                    ...atlas().folders.map(folder => [
+                        folder.id,
+                        folder.name
+                    ])
+                ],
+                map.folderId || ""
+            ),
+
+            async values => {
+
+                await changeAtlas(module => {
+
+                    const item = module.maps.find(
+                        map => map.id === id
+                    );
+
+                    item.name = requiredName(values.name);
+                    item.description = values.description;
+                    item.folderId = values.folderId || null;
+                    item.updatedAt = now();
+
+                });
+
+                renderLibrary();
+
+            }
+        );
+
+    }
+
+    async function duplicateMap(id) {
+
+        const original = atlas().maps.find(
+            map => map.id === id
+        );
+
+        if (!original) return;
+
+        const map = clone(original);
+
+        map.id = uid();
+        map.name += " — Copy";
+        map.createdAt = now();
+        map.updatedAt = now();
+
+        map.parentMapId = null;
+        map.parentSnapshotId = null;
+        map.parentTiles = [];
+
+        await changeAtlas(module => {
+
+            module.maps.push(map);
+
+        });
+
+        closeModal();
+        renderLibrary();
+
+    }
+
+    function deleteMap(id) {
+
+        ask(
+            "Delete map?",
+            "The map and its historical states will be removed. Regional maps will be detached, not deleted.",
+            async () => {
+
+                await changeAtlas(module => {
+
+                    module.maps = module.maps.filter(
+                        map => map.id !== id
+                    );
+
+                    module.maps.forEach(map => {
+
+                        if (map.parentMapId === id) {
+
+                            map.parentMapId = null;
+                            map.parentSnapshotId = null;
+                            map.parentTiles = [];
+
+                        }
+
+                    });
+
+                });
+
+                renderLibrary();
+
+            }
+        );
+
+    }
+
+    /* =====================================================
+       07 — FOLDERS
+       ===================================================== */
+
+    function folderDialog(id = "") {
+
+        const existing = atlas().folders.find(
+            folder => folder.id === id
+        );
+
+        modal(
+
+            existing ? "Rename folder" : "New folder",
+
+            field(
+                "Folder name",
+                "name",
+                existing?.name || ""
+            ),
+
+            async values => {
+
+                await changeAtlas(module => {
+
+                    const name = requiredName(values.name);
+
+                    if (existing) {
+
+                        module.folders.find(
+                            folder => folder.id === id
+                        ).name = name;
+
+                    } else {
+
+                        module.folders.push({
+                            id: uid(),
+                            name
+                        });
+
+                    }
+
+                });
+
+                renderLibrary();
+
+            }
+
+        );
+
+    }
+
+    function deleteFolder(id) {
+
+        ask(
+            "Remove folder?",
+            "Maps inside this folder will be kept.",
+            async () => {
+
+                await changeAtlas(module => {
+
+                    module.folders =
+                        module.folders.filter(
+                            folder => folder.id !== id
+                        );
+
+                    module.maps.forEach(map => {
+
+                        if (map.folderId === id) {
+
+                            map.folderId = null;
+
+                        }
+
+                    });
+
+                });
+
+                renderLibrary();
+
+            }
+        );
+
+    }
+
+    /* =====================================================
+       08 — OPEN MAP
+       ===================================================== */
+
+    async function openMap(id) {
+
+        await saveMap();
+
+        const map = atlas().maps.find(
+            item => item.id === id
+        );
+
+        if (!map) {
+
+            throw new Error("Map not found.");
+
+        }
+
+        closeModal();
+
+        state.map = clone(map);
+
+        state.snapshotId =
+            map.activeSnapshotId ||
+            map.snapshots[0].id;
+
+        state.selection.clear();
+
+        state.undo = [];
+        state.redo = [];
+
+        state.pathStart = null;
+
+        state.dirty = false;
+        state.tool = "pan";
+
+        state.territoryId =
+            map.territories[0]?.id || "";
+
+        state.civilizationId = "";
+
+        state.camera = {
+            x: 0,
+            y: 0,
+            zoom: 1
+        };
+
+        await app.navigate("atlas-editor");
+
+    }
+
+    async function leaveEditor(page = "atlas") {
+
+        await saveMap();
+
+        stopRenderer();
+
+        state.map = null;
+
+        await app.navigate(page);
+
+    }
+
+    /* =====================================================
+       09 — EDITOR INTERFACE
+       ===================================================== */
+
+    function renderEditor() {
+
+        if (!state.map) {
+
+            app.navigate("atlas");
+            return;
+
+        }
+
+        stopRenderer();
+
+        const map = state.map;
+
+        $("#aether-page-root").innerHTML = `
+
+            <section class="atlas-editor">
+
+                <header class="atlas-editor-header">
+
+                    <div class="atlas-editor-topline">
+
+                        ${button("‹ Atlas", "leave-editor")}
+
+                        <span id="atlas-save-status">
+                            ${state.dirty ? "Unsaved" : "Saved"}
+                        </span>
+
+                        ${button("···", "editor-options")}
+
+                    </div>
+
+                    <div class="atlas-editor-title">
+
+                        <div>
+
+                            <span class="archive-eyebrow">
+                                ${map.parentMapId
+                                    ? "Regional map"
+                                    : "World map"}
+                            </span>
+
+                            <h1>${esc(map.name)}</h1>
+
+                        </div>
+
+                        ${button(
+                            map.perspective === "2d"
+                                ? "2D"
+                                : "2.5D",
+                            "perspective"
+                        )}
+
+                    </div>
+
+                    <div class="atlas-quick-tools">
+
+                        ${button("↶", "undo")}
+                        ${button("↷", "redo")}
+                        ${button("−", "zoom-out")}
+                        ${button("+", "zoom-in")}
+                        ${button("Fit", "fit")}
+                        ${button("Grid", "grid")}
+                        ${button("Layers", "layers")}
+
+                    </div>
+
+                </header>
+
+                <div class="atlas-workspace">
+
+                    <aside class="atlas-tool-rail"
+                           id="atlas-tool-rail">
+
+                        ${TOOLS.map(tool => `
+
+                            <button
+                                class="atlas-tool
+                                    ${state.tool === tool[0]
+                                        ? "is-active" : ""}"
+                                data-atlas-action="tool"
+                                data-atlas-value="${tool[0]}"
+                                title="${tool[2]}"
+                                aria-label="${tool[2]}">
+
+                                <span>${tool[1]}</span>
+
+                                <small>${tool[2]}</small>
+
+                            </button>
+
+                        `).join("")}
+
+                    </aside>
+
+                    <div class="atlas-canvas-wrapper"
+                         id="atlas-canvas-wrapper">
+
+                        <canvas id="atlas-canvas"
+                                aria-label="Hexagonal world map"
+                                style="touch-action:none">
+                        </canvas>
+
+                        <div class="atlas-map-indicator">
+
+                            <span id="atlas-coordinate">
+                                0, 0
+                            </span>
+
+                            <span id="atlas-zoom">
+                                100%
+                            </span>
+
+                        </div>
+
+                        <div id="atlas-canvas-hint"
+                             class="atlas-canvas-hint">
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <section class="atlas-inspector"
+                         id="atlas-inspector">
+                </section>
+
+                <section class="atlas-timeline"
+                         id="atlas-timeline">
+                </section>
+
+                <footer class="atlas-editor-footer">
+
+                    ${button("Terrain", "terrains")}
+                    ${button("Assets", "assets")}
+                    ${button("Territories", "territories")}
+                    ${button("Regions", "regions")}
+                    ${button("Bookmarks", "bookmarks")}
+
+                </footer>
+
+            </section>
+
+        `;
+
+        state.canvas = $("#atlas-canvas");
+
+        state.context = state.canvas.getContext("2d");
+
+        bindCanvas();
+
+        state.resizeObserver = new ResizeObserver(
+            resizeCanvas
+        );
+
+        state.resizeObserver.observe(
+            $("#atlas-canvas-wrapper")
+        );
+
+        renderInspector();
+        renderTimeline();
+
+        resizeCanvas();
+        requestDraw();
+
+    }
+
+    function renderInspector() {
+
+        const root = $("#atlas-inspector");
+
+        if (!root || !state.map) return;
+
+        const current = TOOLS.find(
+            tool => tool[0] === state.tool
+        );
+
+        let content = "";
+
+        if (
+            ["terrain", "fill", "expand"]
+                .includes(state.tool)
+        ) {
+
+            content += `
+
+                <div class="atlas-terrain-palette">
+
+                    ${atlas().terrains.map(item => `
+
+                        <button
+                            class="atlas-terrain-swatch
+                                ${state.terrainId === item.id
+                                    ? "is-active" : ""}"
+                            data-atlas-action="choose-terrain"
+                            data-atlas-value="${esc(item.id)}">
+
+                            <span style="
+                                background:${esc(item.color)}
+                            "></span>
+
+                            <small>${esc(item.name)}</small>
+
+                        </button>
+
+                    `).join("")}
+
+                </div>
+
+            `;
+
+            const item = terrain(state.terrainId);
+
+            if (item?.variants.length) {
+
+                content += `
+
+                    <div class="atlas-control-row">
+
+                        <label>Texture variant</label>
+
+                        <select data-atlas-control="variant">
+
+                            <option value="">
+                                Automatic
+                            </option>
+
+                            ${item.variants.map(variant => `
+
+                                <option
+                                    value="${esc(variant.id)}"
+                                    ${state.variantId === variant.id
+                                        ? "selected" : ""}>
+
+                                    ${esc(variant.name)}
+
+                                </option>
+
+                            `).join("")}
+
+                        </select>
+
+                    </div>
+
+                `;
+
+            }
+
+        }
+
+        if (
+            ["terrain", "expand", "raise", "lower",
+             "territory", "claim", "fog", "reveal",
+             "erase"].includes(state.tool)
+        ) {
+
+            content += `
+
+                <div class="atlas-control-row">
+
+                    <label>
+                        Brush
+                        <span id="atlas-brush-value">
+                            ${state.brush}
+                        </span>
+                    </label>
+
+                    <input type="range"
+                           min="1"
+                           max="6"
+                           value="${state.brush}"
+                           data-atlas-control="brush">
+
+                </div>
+
+            `;
+
+        }
+
+        if (["raise", "lower"].includes(state.tool)) {
+
+            content += `
+
+                <div class="atlas-control-row">
+
+                    <select data-atlas-control="elevation-mode">
+
+                        <option value="terraced"
+                            ${state.elevationMode === "terraced"
+                                ? "selected" : ""}>
+                            Terraced
+                        </option>
+
+                        <option value="blended"
+                            ${state.elevationMode === "blended"
+                                ? "selected" : ""}>
+                            Blended
+                        </option>
+
+                    </select>
+
+                    <label>Step</label>
+
+                    <input type="number"
+                           min="1"
+                           max="10"
+                           value="${state.elevationStep}"
+                           data-atlas-control="elevation-step">
+
+                </div>
+
+            `;
+
+        }
+
+        if (state.tool === "asset") {
+
+            content += `
+
+                <div class="atlas-asset-palette">
+
+                    ${atlas().assets
+                        .filter(item => item.type !== "Texture")
+                        .map(item => `
+
+                            <button
+                                class="atlas-asset-choice
+                                    ${state.assetId === item.id
+                                        ? "is-active" : ""}"
+                                data-atlas-action="choose-asset"
+                                data-atlas-value="${esc(item.id)}">
+
+                                <img src="${esc(item.src)}"
+                                     alt="">
+
+                                <small>${esc(item.name)}</small>
+
+                            </button>
+
+                        `).join("")}
+
+                    ${button("+ Upload", "upload-assets")}
+
+                </div>
+
+                ${button(
+                    "Asset transform",
+                    "asset-transform"
+                )}
+
+            `;
+
+        }
+
+        if (
+            ["territory", "claim"].includes(state.tool)
+        ) {
+
+            content += `
+
+                <div class="atlas-territory-palette">
+
+                    ${state.map.territories.map(item => `
+
+                        <button
+                            class="atlas-territory-choice
+                                ${state.territoryId === item.id
+                                    ? "is-active" : ""}"
+                            data-atlas-action="choose-territory"
+                            data-atlas-value="${esc(item.id)}">
+
+                            <i style="
+                                background:${esc(item.color)}
+                            "></i>
+
+                            ${esc(item.name)}
+
+                        </button>
+
+                    `).join("")}
+
+                    ${button(
+                        "+ Territory",
+                        "new-territory"
+                    )}
+
+                </div>
+
+            `;
+
+        }
+
+        if (
+            ["fog", "reveal"].includes(state.tool)
+        ) {
+
+            content += `
+
+                <div class="atlas-control-row">
+
+                    <select
+                        data-atlas-control="civilization">
+
+                        <option value="">
+                            Choose civilization
+                        </option>
+
+                        ${state.map.civilizations.map(item => `
+
+                            <option value="${esc(item.id)}"
+                                ${state.civilizationId === item.id
+                                    ? "selected" : ""}>
+
+                                ${esc(item.name)}
+
+                            </option>
+
+                        `).join("")}
+
+                    </select>
+
+                    ${button(
+                        "+ Civilization",
+                        "new-civilization"
+                    )}
+
+                </div>
+
+            `;
+
+        }
+
+        if (state.tool === "select") {
+
+            content += `
+
+                <div class="atlas-selection-tools">
+
+                    ${button(
+                        state.multiSelect
+                            ? "Group selection ✓"
+                            : "Group selection",
+                        "multi-select"
+                    )}
+
+                    ${button("All", "select-all")}
+                    ${button("Clear", "clear-selection")}
+                    ${button("Copy", "copy")}
+                    ${button("Paste", "paste")}
+                    ${button("Delete", "delete-selection")}
+
+                    ${button(
+                        "Edit hex",
+                        "tile-properties"
+                    )}
+
+                    ${button(
+                        "Paint selection",
+                        "paint-selection"
+                    )}
+
+                    ${button(
+                        "Create region",
+                        "create-region"
+                    )}
+
+                </div>
+
+            `;
+
+        }
+
+        if (
+            ["road", "river", "bridge"].includes(state.tool)
+        ) {
+
+            content += `
+
+                <p class="atlas-inspector-note">
+
+                    ${state.pathStart
+                        ? "Choose the destination hex."
+                        : "Choose the starting hex."}
+
+                </p>
+
+                ${button(
+                    "Cancel path",
+                    "cancel-path"
+                )}
+
+            `;
+
+        }
+
+        if (state.tool === "pan") {
+
+            content += `
+                <p class="atlas-inspector-note">
+                    Drag to move. Pinch to zoom.
+                    Select a tool to begin editing.
+                </p>
+            `;
+
+        }
+
+        if (state.tool === "label") {
+
+            content += `
+                <p class="atlas-inspector-note">
+                    Tap a hex to create a geographical label.
+                </p>
+            `;
+
+        }
+
+        if (state.tool === "settlement") {
+
+            content += `
+                <p class="atlas-inspector-note">
+                    Tap a hex to place a settlement or landmark.
+                </p>
+            `;
+
+        }
+
+        root.innerHTML = `
+
+            <div class="atlas-inspector-heading">
+
+                <strong>${esc(current?.[2] || "")}</strong>
+
+                <span>
+                    ${Object.keys(mapContent().tiles).length}
+                    hexes · ${state.selection.size} selected
+                </span>
+
+            </div>
+
+            ${content}
+
+        `;
+
+    }
+
+    /* =====================================================
+       10 — HEXAGONAL GEOMETRY
+       ===================================================== */
+
+    function key(q, r) {
+
+        return `${q},${r}`;
+
+    }
+
+    function coordinates(value) {
+
+        const [q, r] = value.split(",").map(Number);
+
+        return { q, r };
+
+    }
+
+    function hexCenter(q, r) {
+
+        return {
+            x: SIZE * Math.sqrt(3) * (q + r / 2),
+            y: SIZE * 1.5 * r
+        };
+
+    }
+
+    function hexVertices(x, y, size = SIZE) {
+
+        return Array.from({ length: 6 }, (_, index) => {
+
+            const angle =
+                (60 * index - 30) * Math.PI / 180;
+
+            return {
+                x: x + size * Math.cos(angle),
+                y: y + size * Math.sin(angle)
+            };
+
+        });
+
+    }
+
+    function cubeRound(q, r) {
+
+        const s = -q - r;
+
+        let rq = Math.round(q);
+        let rr = Math.round(r);
+        let rs = Math.round(s);
+
+        const dq = Math.abs(rq - q);
+        const dr = Math.abs(rr - r);
+        const ds = Math.abs(rs - s);
+
+        if (dq > dr && dq > ds) {
+
+            rq = -rr - rs;
+
+        } else if (dr > ds) {
+
+            rr = -rq - rs;
+
+        }
+
+        return { q: rq, r: rr };
+
+    }
+
+    function pixelToHex(x, y) {
+
+        return cubeRound(
+            (Math.sqrt(3) / 3 * x - y / 3) / SIZE,
+            (2 / 3 * y) / SIZE
+        );
+
+    }
+
+    function hexDistance(a, b) {
+
+        return (
+            Math.abs(a.q - b.q) +
+            Math.abs(a.r - b.r) +
+            Math.abs(
+                a.q + a.r - b.q - b.r
+            )
+        ) / 2;
+
+    }
+
+    function hexLine(a, b) {
+
+        const distance = hexDistance(a, b);
+
+        if (!distance) return [a];
+
+        return Array.from(
+            { length: distance + 1 },
+            (_, index) => {
+
+                const t = index / distance;
+
+                return cubeRound(
+                    a.q + (b.q - a.q) * t,
+                    a.r + (b.r - a.r) * t
+                );
+
+            }
+        );
+
+    }
+
+    function hexRange(q, r, radius) {
+
+        const result = [];
+
+        for (let dq = -radius; dq <= radius; dq++) {
+
+            for (
+                let dr = Math.max(-radius, -dq - radius);
+                dr <= Math.min(radius, -dq + radius);
+                dr++
+            ) {
+
+                result.push({
+                    q: q + dq,
+                    r: r + dr
+                });
+
+            }
+
+        }
+
+        return result;
+
+    }
+
+    function neighbors(q, r) {
+
+        return DIRECTIONS.map(([dq, dr]) => ({
+            q: q + dq,
+            r: r + dr
+        }));
+
+    }
+
+    /* =====================================================
+       11 — CAMERA & PROJECTION
+       ===================================================== */
+
+    function tilt() {
+
+        return state.map?.perspective === "2.5d"
+            ? 0.64
+            : 1;
+
+    }
+
+    function elevationOffset(tile) {
+
+        if (
+            state.map.perspective !== "2.5d" ||
+            !state.map.layers.elevation
+        ) return 0;
+
+        let height = tile.elevation || 0;
+
+        if (tile.elevationMode === "blended") {
+
+            const adjacent = neighbors(tile.q, tile.r)
+                .map(p => mapContent().tiles[key(p.q, p.r)])
+                .filter(Boolean);
+
+            if (adjacent.length) {
+
+                const average = adjacent.reduce(
+                    (sum, item) =>
+                        sum + item.elevation,
+                    0
+                ) / adjacent.length;
+
+                height = height * 0.75 + average * 0.25;
+
+            }
+
+        }
+
+        return height * 7;
+
+    }
+
+    function project(x, y, height = 0) {
+
+        return {
+
+            x:
+                state.width / 2 +
+                state.camera.x +
+                x * state.camera.zoom,
+
+            y:
+                state.height / 2 +
+                state.camera.y +
+                (y * tilt() - height) *
+                    state.camera.zoom
+
+        };
+
+    }
+
+    function unproject(x, y) {
+
+        return {
+
+            x:
+                (x - state.width / 2 -
+                 state.camera.x) /
+                state.camera.zoom,
+
+            y:
+                (y - state.height / 2 -
+                 state.camera.y) /
+                state.camera.zoom / tilt()
+
+        };
+
+    }
+
+    function tilePoint(tile) {
+
+        const p = hexCenter(tile.q, tile.r);
+
+        return project(
+            p.x,
+            p.y,
+            elevationOffset(tile)
+        );
+
+    }
+
+    function tilePolygon(tile, height = elevationOffset(tile)) {
+
+        const center = hexCenter(tile.q, tile.r);
+
+        return hexVertices(center.x, center.y)
+            .map(p => project(p.x, p.y, height));
+
+    }
+
+    function pointInPolygon(x, y, vertices) {
+
+        let inside = false;
+
+        for (
+            let i = 0, j = vertices.length - 1;
+            i < vertices.length;
+            j = i++
+        ) {
+
+            const a = vertices[i];
+            const b = vertices[j];
+
+            if (
+                ((a.y > y) !== (b.y > y)) &&
+                x < (b.x - a.x) *
+                    (y - a.y) /
+                    (b.y - a.y) + a.x
+            ) {
+
+                inside = !inside;
+
+            }
+
+        }
+
+        return inside;
+
+    }
+
+    function hitTest(x, y) {
+
+        const world = unproject(x, y);
+
+        const base = pixelToHex(world.x, world.y);
+
+        if (state.map.perspective === "2d") {
+
+            return base;
+
+        }
+
+        const candidates = hexRange(
+            base.q,
+            base.r,
+            6
+        )
+            .map(p => mapContent().tiles[key(p.q, p.r)])
+            .filter(Boolean)
+            .sort((a, b) => {
+
+                return hexCenter(b.q, b.r).y -
+                       hexCenter(a.q, a.r).y;
+
+            });
+
+        for (const tile of candidates) {
+
+            if (
+                pointInPolygon(
+                    x,
+                    y,
+                    tilePolygon(tile)
+                )
+            ) {
+
+                return {
+                    q: tile.q,
+                    r: tile.r
+                };
+
+            }
+
+        }
+
+        return base;
+
+    }
+
+    function zoomAt(factor, x, y) {
+
+        const old = state.camera.zoom;
+
+        const next = clamp(
+            old * factor,
+            0.08,
+            8
+        );
+
+        const ratio = next / old;
+
+        state.camera.x =
+            x - state.width / 2 -
+            (x - state.width / 2 -
+             state.camera.x) * ratio;
+
+        state.camera.y =
+            y - state.height / 2 -
+            (y - state.height / 2 -
+             state.camera.y) * ratio;
+
+        state.camera.zoom = next;
+
+        requestDraw();
+
+    }
+
+    function fitMap() {
+
+        const tiles = Object.values(
+            mapContent().tiles
+        );
+
+        if (!tiles.length) return;
+
+        const points = tiles.map(tile => {
+
+            const p = hexCenter(tile.q, tile.r);
+
+            return {
+                x: p.x,
+                y: p.y * tilt() -
+                   elevationOffset(tile)
+            };
+
+        });
+
+        const minX = Math.min(
+            ...points.map(p => p.x)
+        ) - SIZE;
+
+        const maxX = Math.max(
+            ...points.map(p => p.x)
+        ) + SIZE;
+
+        const minY = Math.min(
+            ...points.map(p => p.y)
+        ) - SIZE;
+
+        const maxY = Math.max(
+            ...points.map(p => p.y)
+        ) + SIZE;
+
+        const zoom = clamp(
+
+            Math.min(
+                state.width * 0.85 / (maxX - minX),
+                state.height * 0.85 / (maxY - minY)
+            ),
+
+            0.08,
+            3
+
+        );
+
+        state.camera.zoom = zoom;
+
+        state.camera.x =
+            -(minX + maxX) / 2 * zoom;
+
+        state.camera.y =
+            -(minY + maxY) / 2 * zoom;
+
+        requestDraw();
+
+    }
+
+    /* =====================================================
+       12 — CANVAS FOUNDATION
+       ===================================================== */
+
+    function resizeCanvas() {
+
+        if (!state.canvas) return;
+
+        const rect = state.canvas.parentElement
+            .getBoundingClientRect();
+
+        state.width = Math.max(1, rect.width);
+        state.height = Math.max(1, rect.height);
+
+        state.dpr = Math.min(
+            window.devicePixelRatio || 1,
+            2
+        );
+
+        state.canvas.width =
+            Math.round(state.width * state.dpr);
+
+        state.canvas.height =
+            Math.round(state.height * state.dpr);
+
+        state.canvas.style.width =
+            `${state.width}px`;
+
+        state.canvas.style.height =
+            `${state.height}px`;
+
+        requestDraw();
+
+    }
+
+    function stopRenderer() {
+
+        state.resizeObserver?.disconnect();
+
+        state.resizeObserver = null;
+
+        if (state.frame !== null) {
+
+            cancelAnimationFrame(state.frame);
+
+        }
+
+        state.frame = null;
+
+        state.canvas = null;
+        state.context = null;
+
+        state.pointers.clear();
+
+    }
+
+    function requestDraw() {
+
+        if (!state.canvas || state.frame !== null) {
+
+            return;
+
+        }
+
+        state.frame = requestAnimationFrame(() => {
+
+            state.frame = null;
+
+            draw();
+
+        });
+
+    }
+
+    function polygon(ctx, vertices) {
+
+        if (!vertices.length) return;
+
+        ctx.beginPath();
+
+        ctx.moveTo(vertices[0].x, vertices[0].y);
+
+        vertices.slice(1).forEach(p => {
+
+            ctx.lineTo(p.x, p.y);
+
+        });
+
+        ctx.closePath();
+
+    }
+
+    function shade(color, factor) {
+
+        if (!/^#[0-9a-f]{6}$/i.test(color)) {
+
+            return color;
+
+        }
+
+        const n = parseInt(color.slice(1), 16);
+
+        const channels = [
+            n >> 16,
+            (n >> 8) & 255,
+            n & 255
+        ].map(value =>
+            clamp(Math.round(value * factor), 0, 255)
+        );
+
+        return "#" + channels.map(value =>
+            value.toString(16).padStart(2, "0")
+        ).join("");
+
+    }
+
+    function imageFor(src) {
+
+        if (!src) return null;
+
+        if (!state.imageCache.has(src)) {
+
+            const image = new Image();
+
+            image.onload = requestDraw;
+
+            image.src = src;
+
+            state.imageCache.set(src, image);
+
+        }
+
+        const image = state.imageCache.get(src);
+
+        return image.complete && image.naturalWidth
+            ? image
+            : null;
+
+    }
+
+    function visibleTile(tile) {
+
+        const p = tilePoint(tile);
+
+        const margin =
+            SIZE * state.camera.zoom * 5;
+
+        return (
+
+            p.x >= -margin &&
+            p.y >= -margin &&
+
+            p.x <= state.width + margin &&
+            p.y <= state.height + margin
+
+        );
+
+    }
+
+    /* =====================================================
+       13 — TERRAIN & ELEVATION RENDERING
+       ===================================================== */
+
+    function drawTerrain(ctx, tile) {
+
+        const type = terrain(tile.terrainId);
+
+        const color = type?.color || "#718c59";
+
+        const vertices = tilePolygon(tile);
+
+        const height = elevationOffset(tile);
+
+        if (height > 0) {
+
+            const ground = tilePolygon(tile, 0);
+
+            for (const i of [0, 1, 2]) {
+
+                const next = (i + 1) % 6;
+
+                polygon(ctx, [
+                    vertices[i],
+                    vertices[next],
+                    ground[next],
+                    ground[i]
+                ]);
+
+                ctx.fillStyle = shade(
+                    color,
+                    i === 1 ? 0.52 : 0.68
+                );
+
+                ctx.fill();
+
+                ctx.strokeStyle = "rgba(0,0,0,.12)";
+                ctx.lineWidth = 0.5;
+                ctx.stroke();
+
+            }
+
+        }
+
+        polygon(ctx, vertices);
+
+        ctx.fillStyle =
+            state.map.layers.terrain
+                ? color
+                : "#293b43";
+
+        ctx.fill();
+
+        if (
+            state.map.layers.terrain &&
+            type?.variants?.length
+        ) {
+
+            const variant = type.variants.find(
+                item => item.id === tile.variantId
+            );
+
+            const texture = variant
+                ? asset(variant.assetId)
+                : null;
+
+            const image = imageFor(texture?.src);
+
+            if (image) {
+
+                const center = tilePoint(tile);
+
+                const width =
+                    SIZE * 2 * state.camera.zoom;
+
+                const height = width * tilt();
+
+                ctx.save();
+
+                polygon(ctx, vertices);
+                ctx.clip();
+
+                ctx.drawImage(
+                    image,
+                    center.x - width / 2,
+                    center.y - height / 2,
+                    width,
+                    height
+                );
+
+                ctx.restore();
+
+            }
+
+        }
+
+        if (
+            state.map.layers.elevation &&
+            tile.elevation > 0
+        ) {
+
+            polygon(ctx, vertices);
+
+            ctx.fillStyle = `rgba(
+                255,255,255,
+                ${Math.min(tile.elevation * 0.025, 0.3)}
+            )`;
+
+            ctx.fill();
+
+        }
+
+        if (state.map.grid) {
+
+            polygon(ctx, vertices);
+
+            ctx.strokeStyle = "rgba(15,18,23,.35)";
+
+            ctx.lineWidth = Math.max(
+                0.4,
+                state.camera.zoom * 0.7
+            );
+
+            ctx.stroke();
+
+        }
+
+    }
+
+    /* =====================================================
+       14 — TERRITORIES & CONTESTED CLAIMS
+       ===================================================== */
+
+    function drawTerritory(ctx, tile) {
+
+        const claims = tile.claims
+            .map(territory)
+            .filter(Boolean)
+            .filter(item => item.visible !== false);
+
+        if (!claims.length) return;
+
+        const vertices = tilePolygon(tile);
+
+        const groups = new Map();
+
+        claims.forEach(item => {
+
+            if (!groups.has(item.type)) {
+
+                groups.set(item.type, []);
+
+            }
+
+            groups.get(item.type).push(item);
+
+        });
+
+        for (const group of groups.values()) {
+
+            ctx.save();
+
+            polygon(ctx, vertices);
+            ctx.clip();
+
+            ctx.globalAlpha =
+                group[0].opacity ?? 0.35;
+
+            ctx.fillStyle = group[0].color;
+
+            ctx.fill();
+
+            if (group.length > 1) {
+
+                const p = tilePoint(tile);
+
+                const size =
+                    SIZE * state.camera.zoom * 2;
+
+                const stripe = Math.max(
+                    3,
+                    7 * state.camera.zoom
+                );
+
+                let index = 0;
+
+                for (
+                    let x = -size * 2;
+                    x < size * 2;
+                    x += stripe
+                ) {
+
+                    ctx.strokeStyle =
+                        group[index % group.length].color;
+
+                    ctx.lineWidth = stripe;
+
+                    ctx.globalAlpha = 0.65;
+
+                    ctx.beginPath();
+
+                    ctx.moveTo(
+                        p.x + x,
+                        p.y - size
+                    );
+
+                    ctx.lineTo(
+                        p.x + x + size * 2,
+                        p.y + size
+                    );
+
+                    ctx.stroke();
+
+                    index++;
+
+                }
+
+            }
+
+            ctx.restore();
+
+        }
+
+        claims.forEach(item => {
+
+            for (let i = 0; i < 6; i++) {
+
+                const a = vertices[i];
+                const b = vertices[(i + 1) % 6];
+
+                const worldVertices = hexVertices(
+                    hexCenter(tile.q, tile.r).x,
+                    hexCenter(tile.q, tile.r).y
+                );
+
+                const va = worldVertices[i];
+                const vb = worldVertices[(i + 1) % 6];
+
+                const center = hexCenter(tile.q, tile.r);
+
+                const adjacent = pixelToHex(
+
+                    center.x +
+                    ((va.x + vb.x) / 2 - center.x) * 2,
+
+                    center.y +
+                    ((va.y + vb.y) / 2 - center.y) * 2
+
+                );
+
+                const neighbor =
+                    mapContent().tiles[
+                        key(adjacent.q, adjacent.r)
+                    ];
+
+                if (neighbor?.claims.includes(item.id)) {
+
+                    continue;
+
+                }
+
+                ctx.strokeStyle = item.color;
+
+                ctx.lineWidth = Math.max(
+                    1,
+                    2 * state.camera.zoom
+                );
+
+                ctx.beginPath();
+
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
+
+                ctx.stroke();
+
+            }
+
+        });
+
+    }
+
+    /* =====================================================
+       15 — INFRASTRUCTURE
+       ===================================================== */
+
+    function drawPath(ctx, path) {
+
+        const points = path.points
+            .map(p => mapContent().tiles[key(p.q, p.r)])
+            .filter(Boolean)
+            .map(tilePoint);
+
+        if (points.length < 2) return;
+
+        const colors = {
+            road: "#d0b38a",
+            river: "#66b5ce",
+            bridge: "#e4d3b6"
+        };
+
+        ctx.save();
+
+        ctx.strokeStyle =
+            path.color || colors[path.type] || "#ffffff";
+
+        ctx.lineWidth = Math.max(
+            1,
+            (path.width || 3) * state.camera.zoom
+        );
+
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        if (path.type === "bridge") {
+
+            ctx.setLineDash([
+                5 * state.camera.zoom,
+                2 * state.camera.zoom
+            ]);
+
+        }
+
+        ctx.beginPath();
+
+        points.forEach((p, index) => {
+
+            if (index === 0) {
+
+                ctx.moveTo(p.x, p.y);
+
+            } else {
+
+                ctx.lineTo(p.x, p.y);
+
+            }
+
+        });
+
+        ctx.stroke();
+
+        ctx.restore();
+
+    }
+
+    /* =====================================================
+       16 — SPRITE ASSETS
+       ===================================================== */
+
+    function drawAsset(ctx, tile, placement) {
+
+        const item = asset(placement.assetId);
+
+        const image = imageFor(item?.src);
+
+        if (!image) return;
+
+        const p = tilePoint(tile);
+
+        const zoom = state.camera.zoom;
+
+        const width =
+            SIZE * 1.8 *
+            (placement.scale || 1) *
+            zoom;
+
+        const height =
+            width * image.naturalHeight /
+            image.naturalWidth;
+
+        ctx.save();
+
+        ctx.translate(
+
+            p.x + (placement.offsetX || 0) * zoom,
+
+            p.y + (placement.offsetY || 0) * zoom
+
+        );
+
+        ctx.rotate(
+            (placement.rotation || 0) *
+            Math.PI / 180
+        );
+
+        ctx.globalAlpha =
+            placement.opacity ?? 1;
+
+        const y = placement.anchor === "center"
+            ? -height / 2
+            : -height;
+
+        ctx.drawImage(
+            image,
+            -width / 2,
+            y,
+            width,
+            height
+        );
+
+        ctx.restore();
+
+    }
+
+    /* =====================================================
+       17 — SETTLEMENTS & LABELS
+       ===================================================== */
+
+    function drawSettlement(ctx, item) {
+
+        const tile =
+            mapContent().tiles[key(item.q, item.r)];
+
+        if (!tile) return;
+
+        const p = tilePoint(tile);
+
+        const size = Math.max(
+            4,
+            7 * state.camera.zoom
+        );
+
+        ctx.save();
+
+        ctx.translate(p.x, p.y);
+
+        ctx.fillStyle = item.color || "#e6bd8b";
+        ctx.strokeStyle = "#17232b";
+        ctx.lineWidth = 1.5;
+
+        if (item.type === "Capital") {
+
+            ctx.beginPath();
+
+            ctx.moveTo(0, -size);
+            ctx.lineTo(size, 0);
+            ctx.lineTo(0, size);
+            ctx.lineTo(-size, 0);
+
+            ctx.closePath();
+
+        } else if (item.type === "Landmark") {
+
+            ctx.beginPath();
+
+            ctx.moveTo(0, -size);
+            ctx.lineTo(size, size);
+            ctx.lineTo(-size, size);
+
+            ctx.closePath();
+
+        } else {
+
+            ctx.beginPath();
+
+            ctx.arc(0, 0, size * 0.7, 0, Math.PI * 2);
+
+        }
+
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+
+        if (
+            state.map.layers.labels &&
+            state.camera.zoom > 0.3
+        ) {
+
+            ctx.font = `${Math.max(
+                10,
+                12 * state.camera.zoom
+            )}px Jost, sans-serif`;
+
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+
+            ctx.strokeStyle = "#14212b";
+            ctx.lineWidth = 3;
+
+            ctx.strokeText(
+                item.name,
+                p.x,
+                p.y + size + 3
+            );
+
+            ctx.fillStyle = "#eee5d6";
+
+            ctx.fillText(
+                item.name,
+                p.x,
+                p.y + size + 3
+            );
+
+        }
+
+    }
+
+    function drawLabel(ctx, label) {
+
+        const tile =
+            mapContent().tiles[key(label.q, label.r)];
+
+        if (!tile) return;
+
+        const p = tilePoint(tile);
+
+        const zoom = state.camera.zoom;
+
+        ctx.save();
+
+        ctx.translate(
+
+            p.x + (label.offsetX || 0) * zoom,
+
+            p.y + (label.offsetY || 0) * zoom
+
+        );
+
+        ctx.rotate(
+            (label.rotation || 0) * Math.PI / 180
+        );
+
+        ctx.globalAlpha = label.opacity ?? 1;
+
+        ctx.font = `
+            ${label.weight || 400}
+            ${Math.max(5, label.size * zoom)}px
+            ${label.font || "Cormorant Garamond"}
+        `.trim().replace(/\s+/g, " ");
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        ctx.lineWidth = Math.max(1, zoom * 2);
+        ctx.strokeStyle = "rgba(10,18,24,.75)";
+
+        ctx.strokeText(label.text, 0, 0);
+
+        ctx.fillStyle = label.color || "#eee5d6";
+
+        ctx.fillText(label.text, 0, 0);
+
+        ctx.restore();
+
+    }
+
+    /* =====================================================
+       18 — FOG OF WAR
+       ===================================================== */
+
+    function drawFog(ctx, tile) {
+
+        if (!state.civilizationId) return;
+
+        if (
+            !tile.hiddenFrom.includes(
+                state.civilizationId
+            )
+        ) return;
+
+        polygon(ctx, tilePolygon(tile));
+
+        ctx.fillStyle = "rgba(8,15,23,.88)";
+
+        ctx.fill();
+
+    }
+
+    /* =====================================================
+       19 — SELECTION & EXPANSION
+       ===================================================== */
+
+    function expansionCandidates() {
+
+        const content = mapContent();
+
+        const result = new Map();
+
+        Object.values(content.tiles).forEach(tile => {
+
+            neighbors(tile.q, tile.r).forEach(p => {
+
+                const id = key(p.q, p.r);
+
+                if (!content.tiles[id]) {
+
+                    result.set(id, p);
+
+                }
+
+            });
+
+        });
+
+        if (!Object.keys(content.tiles).length) {
+
+            result.set("0,0", { q: 0, r: 0 });
+
+        }
+
+        return [...result.values()];
+
+    }
+
+    function drawExpansion(ctx) {
+
+        expansionCandidates().forEach(p => {
+
+            const tile = createTile(p.q, p.r);
+
+            if (!visibleTile(tile)) return;
+
+            polygon(ctx, tilePolygon(tile, 0));
+
+            ctx.fillStyle = "rgba(123,170,171,.07)";
+            ctx.fill();
+
+            ctx.strokeStyle = "rgba(230,189,139,.45)";
+
+            ctx.lineWidth = 1;
+
+            ctx.setLineDash([4, 5]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            const center = tilePoint(tile);
+
+            ctx.fillStyle = "#e6bd8b";
+
+            ctx.font = `${Math.max(
+                9,
+                18 * state.camera.zoom
+            )}px Jost`;
+
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+
+            ctx.fillText("+", center.x, center.y);
+
+        });
+
+    }
+
+    function drawSelection(ctx) {
+
+        state.selection.forEach(id => {
+
+            const tile = mapContent().tiles[id];
+
+            if (!tile) return;
+
+            polygon(ctx, tilePolygon(tile));
+
+            ctx.fillStyle = "rgba(230,189,139,.13)";
+            ctx.fill();
+
+            ctx.strokeStyle = "#e6bd8b";
+
+            ctx.lineWidth = 2;
+
+            ctx.stroke();
+
+        });
+
+        if (state.pathStart) {
+
+            const tile = mapContent().tiles[
+                key(
+                    state.pathStart.q,
+                    state.pathStart.r
+                )
+            ];
+
+            if (tile) {
+
+                polygon(ctx, tilePolygon(tile));
+
+                ctx.strokeStyle = "#ffffff";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+            }
+
+        }
+
+        if (state.hover && state.tool !== "pan") {
+
+            const tile = mapContent().tiles[
+                key(state.hover.q, state.hover.r)
+            ] || createTile(
+                state.hover.q,
+                state.hover.r
+            );
+
+            polygon(ctx, tilePolygon(tile));
+
+            ctx.strokeStyle = "rgba(255,255,255,.6)";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+        }
+
+    }
+
+    /* =====================================================
+       20 — MAIN RENDER PIPELINE
+       ===================================================== */
+
+    function draw(options = {}) {
+
+        const ctx = state.context;
+
+        if (!ctx || !state.map || !mapContent()) {
+
+            return;
+
+        }
+
+        ctx.setTransform(
+            state.dpr,
+            0,
+            0,
+            state.dpr,
+            0,
+            0
+        );
+
+        ctx.clearRect(
+            0,
+            0,
+            state.width,
+            state.height
+        );
+
+        ctx.fillStyle = state.map.background;
+
+        ctx.fillRect(
+            0,
+            0,
+            state.width,
+            state.height
+        );
+
+        const content = mapContent();
+
+        const layers = state.map.layers;
+
+        const tiles = Object.values(content.tiles)
+            .filter(visibleTile)
+            .sort((a, b) => {
+
+                return hexCenter(a.q, a.r).y -
+                       hexCenter(b.q, b.r).y;
+
+            });
+
+        tiles.forEach(tile => {
+
+            drawTerrain(ctx, tile);
+
+            if (layers.territories) {
+
+                drawTerritory(ctx, tile);
+
+            }
+
+        });
+
+        if (layers.infrastructure) {
+
+            content.paths.forEach(path => {
+
+                drawPath(ctx, path);
+
+            });
+
+        }
+
+        if (layers.assets) {
+
+            tiles.forEach(tile => {
+
+                tile.assets.forEach(placement => {
+
+                    drawAsset(ctx, tile, placement);
+
+                });
+
+            });
+
+        }
+
+        if (layers.settlements) {
+
+            content.settlements.forEach(item => {
+
+                drawSettlement(ctx, item);
+
+            });
+
+        }
+
+        if (layers.labels) {
+
+            content.labels.forEach(label => {
+
+                drawLabel(ctx, label);
+
+            });
+
+        }
+
+        if (layers.fog) {
+
+            tiles.forEach(tile => {
+
+                drawFog(ctx, tile);
+
+            });
+
+        }
+
+        if (!options.exporting) {
+
+            if (state.tool === "expand") {
+
+                drawExpansion(ctx);
+
+            }
+
+            drawSelection(ctx);
+
+            const zoom = $("#atlas-zoom");
+
+            if (zoom) {
+
+                zoom.textContent =
+                    `${Math.round(
+                        state.camera.zoom * 100
+                    )}%`;
+
+            }
+
+        }
+
+    }
+
+    /* =====================================================
+       21 — UNDO & REDO
+       ===================================================== */
+
+    function checkpoint() {
+
+        state.undo.push({
+
+            map: clone(state.map),
+
+            snapshotId: state.snapshotId
+
+        });
+
+        if (state.undo.length > 25) {
+
+            state.undo.shift();
+
+        }
+
+        state.redo = [];
+
+    }
+
+    function restoreHistory(entry) {
+
+        state.map = entry.map;
+
+        state.snapshotId = entry.snapshotId;
+
+        state.selection.clear();
+        state.pathStart = null;
+
+        markDirty();
+
+        renderInspector();
+        renderTimeline();
+
+        requestDraw();
+
+    }
+
+    function undo() {
+
+        if (!state.undo.length) return;
+
+        state.redo.push({
+
+            map: clone(state.map),
+
+            snapshotId: state.snapshotId
+
+        });
+
+        restoreHistory(state.undo.pop());
+
+    }
+
+    function redo() {
+
+        if (!state.redo.length) return;
+
+        state.undo.push({
+
+            map: clone(state.map),
+
+            snapshotId: state.snapshotId
+
+        });
+
+        restoreHistory(state.redo.pop());
+
+    }
+
+    function edit(callback) {
+
+        checkpoint();
+
+        callback();
+
+        markDirty();
+
+        renderInspector();
+        renderTimeline();
+
+        requestDraw();
+
+    }
+
+    /* =====================================================
+       22 — TERRAIN PAINTING
+       ===================================================== */
+
+    function assignTerrain(tile) {
+
+        const type = terrain(state.terrainId);
+
+        if (!type) return;
+
+        tile.terrainId = type.id;
+
+        if (state.variantId) {
+
+            tile.variantId = state.variantId;
+
+        } else if (type.variants.length) {
+
+            const index = Math.floor(
+                Math.random() * type.variants.length
+            );
+
+            tile.variantId = type.variants[index].id;
+
+        } else {
+
+            tile.variantId = "";
+
+        }
+
+    }
+
+    function floodFill(q, r) {
+
+        const content = mapContent();
+
+        const start = content.tiles[key(q, r)];
+
+        if (!start) return;
+
+        const original = start.terrainId;
+
+        const visited = new Set();
+
+        const queue = [{ q, r }];
+
+        let index = 0;
+
+        while (index < queue.length) {
+
+            const p = queue[index++];
+
+            const id = key(p.q, p.r);
+
+            if (visited.has(id)) continue;
+
+            visited.add(id);
+
+            const tile = content.tiles[id];
+
+            if (
+                !tile ||
+                tile.terrainId !== original
+            ) continue;
+
+            assignTerrain(tile);
+
+            queue.push(...neighbors(p.q, p.r));
+
+        }
+
+    }
+
+    function applyBrush(q, r) {
+
+        const content = mapContent();
+
+        const points = hexRange(
+            q,
+            r,
+            state.brush - 1
+        );
+
+        if (state.tool === "fill") {
+
+            floodFill(q, r);
+
+            return;
+
+        }
+
+        points.forEach(p => {
+
+            const id = key(p.q, p.r);
+
+            if (state.stroke?.visited.has(id)) {
+
+                return;
+
+            }
+
+            state.stroke?.visited.add(id);
+
+            let tile = content.tiles[id];
+
+            if (state.tool === "expand") {
+
+                if (tile) return;
+
+                const connected =
+                    neighbors(p.q, p.r).some(n =>
+                        content.tiles[key(n.q, n.r)]
+                    );
+
+                if (
+                    !connected &&
+                    Object.keys(content.tiles).length
+                ) return;
+
+                tile = createTile(
+                    p.q,
+                    p.r,
+                    state.terrainId
+                );
+
+                assignTerrain(tile);
+
+                content.tiles[id] = tile;
+
+                return;
+
+            }
+
+            if (!tile) return;
+
+            switch (state.tool) {
+
+                case "terrain":
+
+                    assignTerrain(tile);
+
+                    break;
+
+                case "raise":
+
+                    tile.elevation = clamp(
+
+                        tile.elevation +
+                        state.elevationStep,
+
+                        0,
+
+                        Math.max(
+                            ...state.map.elevationLevels
+                        )
+
+                    );
+
+                    tile.elevationMode =
+                        state.elevationMode;
+
+                    break;
+
+                case "lower":
+
+                    tile.elevation = Math.max(
+                        0,
+                        tile.elevation -
+                        state.elevationStep
+                    );
+
+                    tile.elevationMode =
+                        state.elevationMode;
+
+                    break;
+
+                case "territory": {
+
+                    const selected =
+                        territory(state.territoryId);
+
+                    if (!selected) break;
+
+                    tile.claims = tile.claims.filter(
+                        id => territory(id)?.type !==
+                              selected.type
+                    );
+
+                    tile.claims.push(selected.id);
+
+                    break;
+
+                }
+
+                case "claim":
+
+                    if (
+                        state.territoryId &&
+                        !tile.claims.includes(
+                            state.territoryId
+                        )
+                    ) {
+
+                        tile.claims.push(
+                            state.territoryId
+                        );
+
+                    }
+
+                    break;
+
+                case "fog":
+
+                    if (
+                        state.civilizationId &&
+                        !tile.hiddenFrom.includes(
+                            state.civilizationId
+                        )
+                    ) {
+
+                        tile.hiddenFrom.push(
+                            state.civilizationId
+                        );
+
+                    }
+
+                    break;
+
+                case "reveal":
+
+                    tile.hiddenFrom =
+                        tile.hiddenFrom.filter(
+                            id => id !==
+                                  state.civilizationId
+                        );
+
+                    break;
+
+                case "erase":
+
+                    removeTile(p.q, p.r);
+
+                    break;
+
+            }
+
+        });
+
+    }
+
+    function removeTile(q, r) {
+
+        const content = mapContent();
+
+        delete content.tiles[key(q, r)];
+
+        content.labels = content.labels.filter(
+            item => item.q !== q || item.r !== r
+        );
+
+        content.settlements =
+            content.settlements.filter(
+                item => item.q !== q || item.r !== r
+            );
+
+        content.paths = content.paths.filter(
+            path => !path.points.some(
+                p => p.q === q && p.r === r
+            )
+        );
+
+        state.selection.delete(key(q, r));
+
+    }
+
+    /* =====================================================
+       23 — INDIVIDUAL TOOL ACTIONS
+       ===================================================== */
+
+    function tapHex(p) {
+
+        const id = key(p.q, p.r);
+
+        const tile = mapContent().tiles[id];
+
+        if (state.tool === "select") {
+
+            if (!tile) {
+
+                if (!state.multiSelect) {
+
+                    state.selection.clear();
+
+                }
+
+            } else if (state.multiSelect) {
+
+                if (state.selection.has(id)) {
+
+                    state.selection.delete(id);
+
+                } else {
+
+                    state.selection.add(id);
+
+                }
+
+            } else {
+
+                state.selection.clear();
+                state.selection.add(id);
+
+            }
+
+            renderInspector();
+            requestDraw();
+
+            return;
+
+        }
+
+        if (!tile) return;
+
+        if (state.tool === "asset") {
+
+            if (!asset(state.assetId)) {
+
+                app.notify(
+                    "Atlas",
+                    "Choose an asset first."
+                );
+
+                return;
+
+            }
+
+            edit(() => {
+
+                tile.assets.push({
+
+                    id: uid(),
+
+                    assetId: state.assetId,
+
+                    ...clone(state.assetTransform)
+
+                });
+
+            });
+
+            return;
+
+        }
+
+        if (
+            ["road", "river", "bridge"]
+                .includes(state.tool)
+        ) {
+
+            if (!state.pathStart) {
+
+                state.pathStart = p;
+
+                renderInspector();
+                requestDraw();
+
+                return;
+
+            }
+
+            const points = hexLine(
+                state.pathStart,
+                p
+            );
+
+            if (
+                points.some(point =>
+                    !mapContent().tiles[
+                        key(point.q, point.r)
+                    ]
+                )
+            ) {
+
+                app.notify(
+                    "Atlas",
+                    "A path must remain on existing hexes."
+                );
+
+                return;
+
+            }
+
+            if (points.length < 2) return;
+
+            edit(() => {
+
+                mapContent().paths.push({
+
+                    id: uid(),
+
+                    type: state.tool,
+
+                    points,
+
+                    name: "",
+
+                    width:
+                        state.tool === "river" ? 4 : 3
+
+                });
+
+                state.pathStart = null;
+
+            });
+
+            return;
+
+        }
+
+        if (state.tool === "label") {
+
+            labelDialog(p.q, p.r);
+
+        }
+
+        if (state.tool === "settlement") {
+
+            settlementDialog(p.q, p.r);
+
+        }
+
+    }
+
+    /* =====================================================
+       24 — POINTER & TOUCH INPUT
+       ===================================================== */
+
+    function canvasPoint(event) {
+
+        const rect =
+            state.canvas.getBoundingClientRect();
+
+        return {
+
+            x: event.clientX - rect.left,
+
+            y: event.clientY - rect.top
+
+        };
+
+    }
+
+    function isBrushTool() {
+
+        return [
+
+            "expand",
+            "terrain",
+            "fill",
+            "raise",
+            "lower",
+            "territory",
+            "claim",
+            "fog",
+            "reveal",
+            "erase"
+
+        ].includes(state.tool);
+
+    }
+
+    function pinchInfo() {
+
+        const [a, b] = [...state.pointers.values()];
+
+        return {
+
+            x: (a.x + b.x) / 2,
+
+            y: (a.y + b.y) / 2,
+
+            distance: Math.hypot(
+                a.x - b.x,
+                a.y - b.y
+            )
+
+        };
+
+    }
+
+    function finishStroke() {
+
+        if (!state.stroke) return;
+
+        state.stroke = null;
+
+        markDirty();
+        renderInspector();
+
+    }
+
+    function bindCanvas() {
+
+        const canvas = state.canvas;
+
+        canvas.addEventListener(
+            "pointerdown",
+            event => {
+
+                event.preventDefault();
+
+                canvas.setPointerCapture(
+                    event.pointerId
+                );
+
+                const p = canvasPoint(event);
+
+                state.pointers.set(
+                    event.pointerId,
+                    p
+                );
+
+                if (state.pointers.size === 2) {
+
+                    finishStroke();
+
+                    state.gesture = {
+
+                        type: "pinch",
+
+                        previous: pinchInfo()
+
+                    };
+
+                    return;
+
+                }
+
+                if (state.pointers.size > 2) return;
+
+                state.gesture = {
+
+                    type:
+                        state.tool === "pan"
+                            ? "pan"
+                            : "pending",
+
+                    start: p,
+                    previous: p,
+
+                    moved: false
+
+                };
+
+            }
+        );
+
+        canvas.addEventListener(
+            "pointermove",
+            event => {
+
+                const p = canvasPoint(event);
+
+                const hex = hitTest(p.x, p.y);
+
+                state.hover = hex;
+
+                const indicator = $("#atlas-coordinate");
+
+                if (indicator) {
+
+                    indicator.textContent =
+                        `${hex.q}, ${hex.r}`;
+
+                }
+
+                if (
+                    !state.pointers.has(event.pointerId)
+                ) {
+
+                    requestDraw();
+                    return;
+
+                }
+
+                state.pointers.set(
+                    event.pointerId,
+                    p
+                );
+
+                if (state.pointers.size >= 2) {
+
+                    const current = pinchInfo();
+
+                    const previous =
+                        state.gesture?.previous;
+
+                    if (previous?.distance > 0) {
+
+                        state.camera.x +=
+                            current.x - previous.x;
+
+                        state.camera.y +=
+                            current.y - previous.y;
+
+                        zoomAt(
+
+                            current.distance /
+                            previous.distance,
+
+                            current.x,
+                            current.y
+
+                        );
+
+                    }
+
+                    state.gesture = {
+
+                        type: "pinch",
+
+                        previous: current
+
+                    };
+
+                    return;
+
+                }
+
+                const gesture = state.gesture;
+
+                if (!gesture) return;
+
+                if (
+                    gesture.type === "pinch" ||
+                    gesture.type === "suppressed"
+                ) return;
+
+                const distance = Math.hypot(
+                    p.x - gesture.start.x,
+                    p.y - gesture.start.y
+                );
+
+                if (distance > 5) {
+
+                    gesture.moved = true;
+
+                }
+
+                if (gesture.type === "pan") {
+
+                    state.camera.x +=
+                        p.x - gesture.previous.x;
+
+                    state.camera.y +=
+                        p.y - gesture.previous.y;
+
+                } else if (
+                    gesture.moved &&
+                    isBrushTool() &&
+                    state.tool !== "fill"
+                ) {
+
+                    if (!state.stroke) {
+
+                        checkpoint();
+
+                        state.stroke = {
+
+                            visited: new Set(),
+
+                            previous: hitTest(
+                                gesture.start.x,
+                                gesture.start.y
+                            )
+
+                        };
+
+                    }
+
+                    const points = hexLine(
+                        state.stroke.previous,
+                        hex
+                    );
+
+                    points.forEach(point => {
+
+                        applyBrush(point.q, point.r);
+
+                    });
+
+                    state.stroke.previous = hex;
+
+                }
+
+                gesture.previous = p;
+
+                requestDraw();
+
+            }
+        );
+
+        function release(event, cancelled = false) {
+
+            const p = canvasPoint(event);
+
+            const gesture = state.gesture;
+
+            state.pointers.delete(event.pointerId);
+
+            if (state.pointers.size) {
+
+                state.gesture = {
+                    type: "suppressed"
+                };
+
+                return;
+
+            }
+
+            if (state.stroke) {
+
+                finishStroke();
+
+            } else if (
+                !cancelled &&
+                gesture?.type === "pending" &&
+                !gesture.moved
+            ) {
+
+                const hex = hitTest(p.x, p.y);
+
+                if (isBrushTool()) {
+
+                    edit(() => {
+
+                        applyBrush(hex.q, hex.r);
+
+                    });
+
+                } else {
+
+                    tapHex(hex);
+
+                }
+
+            }
+
+            state.gesture = null;
+
+            requestDraw();
+
+        }
+
+        canvas.addEventListener(
+            "pointerup",
+            event => release(event)
+        );
+
+        canvas.addEventListener(
+            "pointercancel",
+            event => release(event, true)
+        );
+
+        canvas.addEventListener(
+            "wheel",
+            event => {
+
+                event.preventDefault();
+
+                const p = canvasPoint(event);
+
+                zoomAt(
+
+                    Math.exp(-event.deltaY * 0.001),
+
+                    p.x,
+                    p.y
+
+                );
+
+            },
+            { passive: false }
+        );
+
+        canvas.addEventListener(
+            "contextmenu",
+            event => event.preventDefault()
+        );
+
+    }
+
+    /* =====================================================
+       25 — GROUP SELECTION & CLIPBOARD
+       ===================================================== */
+
+    function copySelection() {
+
+        const tiles = [...state.selection]
+            .map(id => mapContent().tiles[id])
+            .filter(Boolean);
+
+        if (!tiles.length) return;
+
+        const origin = tiles[0];
+
+        state.clipboard = tiles.map(tile => ({
+
+            ...clone(tile),
+
+            q: tile.q - origin.q,
+
+            r: tile.r - origin.r
+
+        }));
+
+        app.notify(
+            "Atlas",
+            `${tiles.length} hexes copied.`
+        );
+
+    }
+
+    function pasteSelection() {
+
+        if (!state.clipboard?.length) return;
+
+        const origin = state.selection.size
+            ? coordinates([...state.selection][0])
+            : state.hover || { q: 0, r: 0 };
+
+        edit(() => {
+
+            state.selection.clear();
+
+            state.clipboard.forEach(source => {
+
+                const tile = clone(source);
+
+                tile.q += origin.q;
+                tile.r += origin.r;
+
+                tile.assets.forEach(item => {
+
+                    item.id = uid();
+
+                });
+
+                tile.claims = tile.claims.filter(
+                    id => territory(id)
+                );
+
+                tile.hiddenFrom =
+                    tile.hiddenFrom.filter(
+                        id => state.map.civilizations.some(
+                            item => item.id === id
+                        )
+                    );
+
+                const id = key(tile.q, tile.r);
+
+                mapContent().tiles[id] = tile;
+
+                state.selection.add(id);
+
+            });
+
+        });
+
+    }
+
+    function deleteSelection() {
+
+        if (!state.selection.size) return;
+
+        ask(
+            "Delete selected hexes?",
+            "Associated labels, settlements and paths crossing these hexes will also be removed.",
+            () => {
+
+                edit(() => {
+
+                    [...state.selection].forEach(id => {
+
+                        const p = coordinates(id);
+
+                        removeTile(p.q, p.r);
+
+                    });
+
+                });
+
+            }
+        );
+
+    }
+
+    function tileProperties() {
+
+        if (state.selection.size !== 1) {
+
+            app.notify(
+                "Atlas",
+                "Select one hex to edit its properties."
+            );
+
+            return;
+
+        }
+
+        const id = [...state.selection][0];
+
+        const tile = mapContent().tiles[id];
+
+        if (!tile) return;
+
+        modal(
+
+            `Hex ${tile.q}, ${tile.r}`,
+
+            field("Name", "name", tile.name) +
+
+            selectField(
+                "Terrain",
+                "terrainId",
+                atlas().terrains.map(item => [
+                    item.id,
+                    item.name
+                ]),
+                tile.terrainId
+            ) +
+
+            field(
+                "Elevation",
+                "elevation",
+                tile.elevation,
+                "number"
+            ) +
+
+            selectField(
+                "Elevation mode",
+                "elevationMode",
+                [
+                    ["terraced", "Terraced"],
+                    ["blended", "Blended"]
+                ],
+                tile.elevationMode
+            ) +
+
+            selectField(
+                "Archive article",
+                "articleId",
+                articleOptions(),
+                tile.articleId || ""
+            ) +
+
+            `<label class="ae-form-field">
+
+                <span>Notes</span>
+
+                <textarea class="archive-field"
+                          name="notes">${esc(tile.notes)}</textarea>
+
+            </label>
+
+            ${tile.articleId ? button(
+                "Open linked article",
+                "open-article",
+                tile.articleId
+            ) : ""}
+
+            <h3 class="ae-form-heading">
+                Placed assets
+            </h3>
+
+            ${tile.assets.map(item => `
+
+                <div class="atlas-list-row">
+
+                    <span>
+                        ${esc(asset(item.assetId)?.name ||
+                              "Missing asset")}
+                    </span>
+
+                    ${button(
+                        "Edit",
+                        "edit-placement",
+                        item.id
+                    )}
+
+                    ${button(
+                        "×",
+                        "remove-placement",
+                        item.id
+                    )}
+
+                </div>
+
+            `).join("")}
+
+            ${button(
+                "Clear territorial claims",
+                "clear-claims"
+            )}
+
+            ${button(
+                "Objects on this hex",
+                "tile-objects"
+            )}`,
+
+            values => {
+
+                edit(() => {
+
+                    if (tile.terrainId !== values.terrainId) {
+
+                        tile.variantId = "";
+
+                    }
+
+                    tile.name = values.name;
+
+                    tile.terrainId = values.terrainId;
+
+                    tile.elevation = clamp(
+
+                        number(values.elevation),
+
+                        0,
+
+                        Math.max(
+                            ...state.map.elevationLevels
+                        )
+
+                    );
+
+                    tile.elevationMode =
+                        values.elevationMode;
+
+                    tile.articleId =
+                        values.articleId || null;
+
+                    tile.notes = values.notes;
+
+                });
+
+            }
+
+        );
+
+    }
+
+    /* =====================================================
+       26 — TERRAIN LIBRARY
+       ===================================================== */
+
+    function terrainLibrary() {
+
+        modal(
+
+            "Terrain library",
+
+            button("+ New terrain", "new-terrain") +
+
+            `<div class="atlas-library-list">
+
+                ${atlas().terrains.map(item => `
+
+                    <div class="atlas-list-row">
+
+                        <i class="atlas-color-sample"
+                           style="background:${esc(item.color)}">
+                        </i>
+
+                        <div>
+
+                            <strong>${esc(item.name)}</strong>
+
+                            <small>
+                                ${item.variants.length}
+                                texture variants
+                            </small>
+
+                        </div>
+
+                        ${button(
+                            "Edit",
+                            "edit-terrain",
+                            item.id
+                        )}
+
+                        ${button(
+                            "Variants",
+                            "terrain-variants",
+                            item.id
+                        )}
+
+                    </div>
+
+                `).join("")}
+
+            </div>`
+
+        );
+
+    }
+
+    function terrainDialog(id = "") {
+
+        const existing = atlas().terrains.find(
+            item => item.id === id
+        );
+
+        modal(
+
+            existing ? "Edit terrain" : "New terrain",
+
+            field(
+                "Terrain name",
+                "name",
+                existing?.name || ""
+            ) +
+
+            field(
+                "Base colour",
+                "color",
+                existing?.color || "#718c59",
+                "color"
+            ),
+
+            async values => {
+
+                await saveMap();
+
+                await changeAtlas(module => {
+
+                    const item = module.terrains.find(
+                        terrain => terrain.id === id
+                    );
+
+                    if (item) {
+
+                        item.name =
+                            requiredName(values.name);
+
+                        item.color = values.color;
+
+                    } else {
+
+                        module.terrains.push({
+
+                            id: uid(),
+
+                            name: requiredName(values.name),
+
+                            color: values.color,
+
+                            variants: []
+
+                        });
+
+                    }
+
+                });
+
+                refreshAtlas();
+
+            }
+
+        );
+
+    }
+
+    function terrainVariants(id) {
+
+        const item = terrain(id);
+
+        modal(
+
+            `${item.name} — Variants`,
+
+            button(
+                "+ Upload texture",
+                "upload-texture",
+                item.id
+            ) +
+
+            button(
+                "Use existing texture",
+                "existing-texture",
+                item.id
+            ) +
+
+            item.variants.map(variant => {
+
+                const texture = asset(variant.assetId);
+
+                return `
+
+                    <div class="atlas-list-row">
+
+                        ${texture ? `
+                            <img class="atlas-asset-thumbnail"
+                                 src="${esc(texture.src)}"
+                                 alt="">
+                        ` : ""}
+
+                        <span>${esc(variant.name)}</span>
+
+                        ${button(
+                            "×",
+                            "remove-variant",
+                            `${item.id}|${variant.id}`
+                        )}
+
+                    </div>
+
+                `;
+
+            }).join("")
+
+        );
+
+    }
+
+    function existingTexture(id) {
+
+        modal(
+
+            "Assign texture",
+
+            selectField(
+
+                "Texture",
+
+                "assetId",
+
+                atlas().assets
+                    .filter(item => item.type === "Texture")
+                    .map(item => [
+                        item.id,
+                        item.name
+                    ])
+
+            ),
+
+            async values => {
+
+                const texture = asset(values.assetId);
+
+                if (!texture) {
+
+                    throw new Error("Choose a texture.");
+
+                }
+
+                await changeAtlas(module => {
+
+                    const item = module.terrains.find(
+                        terrain => terrain.id === id
+                    );
+
+                    item.variants.push({
+
+                        id: uid(),
+
+                        name: texture.name,
+
+                        assetId: texture.id
+
+                    });
+
+                });
+
+                refreshAtlas();
+
+            }
+
+        );
+
+    }
+
+    /* =====================================================
+       27 — ASSET LIBRARY
+       ===================================================== */
+
+    function assetLibrary() {
+
+        modal(
+
+            "Asset library",
+
+            button("+ Upload images", "upload-assets") +
+
+            `<div class="atlas-asset-library">
+
+                ${atlas().assets.map(item => `
+
+                    <article class="atlas-asset-card">
+
+                        <img src="${esc(item.src)}"
+                             alt="${esc(item.name)}">
+
+                        <strong>${esc(item.name)}</strong>
+
+                        <small>${esc(item.type)}</small>
+
+                        <div>
+
+                            ${button(
+                                "Edit",
+                                "edit-asset",
+                                item.id
+                            )}
+
+                            ${button(
+                                "×",
+                                "delete-asset",
+                                item.id
+                            )}
+
+                        </div>
+
+                    </article>
+
+                `).join("")}
+
+            </div>`
+
+        );
+
+    }
+
+    function uploadAssets(terrainId = null) {
+
+        state.uploadMode = { terrainId };
+
+        const input = $("#atlas-asset-input");
+
+        input.value = "";
+
+        input.click();
+
+    }
+
+    async function processAssets(files) {
+
+        const mode = state.uploadMode || {};
+
+        const imported = [];
+
+        for (const file of files) {
+
+            if (!file.type.startsWith("image/")) {
+
+                continue;
+
+            }
+
+            const prepared = await app.prepareImage(file);
+
+            const src = typeof prepared === "string"
+                ? prepared
+                : prepared.src;
+
+            if (!app.safeImage(src)) {
+
+                throw new Error("Invalid image.");
+
+            }
+
+            imported.push({
+
+                id: uid(),
+
+                name: file.name.replace(/\.[^.]+$/, ""),
+
+                type:
+                    mode.terrainId
+                        ? "Texture"
+                        : "Other",
+
+                src,
+
+                createdAt: now()
+
+            });
+
+        }
+
+        await saveMap();
+
+        await changeAtlas(module => {
+
+            module.assets.push(...imported);
+
+            if (mode.terrainId) {
+
+                const type = module.terrains.find(
+                    item => item.id === mode.terrainId
+                );
+
+                if (type) {
+
+                    imported.forEach(item => {
+
+                        type.variants.push({
+
+                            id: uid(),
+
+                            name: item.name,
+
+                            assetId: item.id
+
+                        });
+
+                    });
+
+                }
+
+            }
+
+        });
+
+        state.uploadMode = null;
+
+        if (imported.length) {
+
+            state.assetId = imported[0].id;
+
+        }
+
+        refreshAtlas();
+
+        if (mode.terrainId) {
+
+            terrainVariants(mode.terrainId);
+
+        } else {
+
+            assetLibrary();
+
+        }
+
+    }
+
+    function assetDialog(id) {
+
+        const item = asset(id);
+
+        if (!item) return;
+
+        modal(
+
+            "Asset information",
+
+            `<img class="atlas-asset-preview"
+                  src="${esc(item.src)}"
+                  alt="">` +
+
+            field("Name", "name", item.name) +
+
+            selectField(
+
+                "Classification",
+
+                "type",
+
+                ASSET_TYPES.map(type => [
+                    type,
+                    type
+                ]),
+
+                item.type
+
+            ),
+
+            async values => {
+
+                await changeAtlas(module => {
+
+                    const item = module.assets.find(
+                        asset => asset.id === id
+                    );
+
+                    item.name = requiredName(values.name);
+
+                    item.type = values.type;
+
+                });
+
+                refreshAtlas();
+
+            }
+
+        );
+
+    }
+
+    function deleteAsset(id) {
+
+        ask(
+
+            "Delete asset?",
+
+            "This image will be removed from the shared library and all of its map placements.",
+
+            async () => {
+
+                await saveMap();
+
+                await changeAtlas(module => {
+
+                    module.assets =
+                        module.assets.filter(
+                            item => item.id !== id
+                        );
+
+                    module.terrains.forEach(type => {
+
+                        type.variants =
+                            type.variants.filter(
+                                item => item.assetId !== id
+                            );
+
+                    });
+
+                    module.maps.forEach(map => {
+
+                        map.snapshots.forEach(snap => {
+
+                            Object.values(
+                                snap.content.tiles
+                            ).forEach(tile => {
+
+                                tile.assets =
+                                    tile.assets.filter(
+                                        item => item.assetId !== id
+                                    );
+
+                            });
+
+                        });
+
+                    });
+
+                });
+
+                if (state.map) {
+
+                    state.map = clone(
+                        atlas().maps.find(
+                            item => item.id === state.map.id
+                        )
+                    );
+
+                    state.undo = [];
+                    state.redo = [];
+
+                }
+
+                state.imageCache.clear();
+
+                refreshAtlas();
+
+            }
+
+        );
+
+    }
+
+    function transformFields(item) {
+
+        return `
+
+            <div class="ae-form-grid">
+
+                ${field(
+                    "Scale",
+                    "scale",
+                    item.scale,
+                    "number"
+                ).replace(
+                    'type="number"',
+                    'type="number" step="0.1" min="0.1"'
+                )}
+
+                ${field(
+                    "Rotation",
+                    "rotation",
+                    item.rotation,
+                    "number"
+                )}
+
+                ${field(
+                    "Opacity %",
+                    "opacity",
+                    Math.round(item.opacity * 100),
+                    "number"
+                )}
+
+                ${selectField(
+                    "Anchor",
+                    "anchor",
+                    [
+                        ["bottom", "Bottom"],
+                        ["center", "Center"]
+                    ],
+                    item.anchor
+                )}
+
+                ${field(
+                    "Horizontal offset",
+                    "offsetX",
+                    item.offsetX,
+                    "number"
+                )}
+
+                ${field(
+                    "Vertical offset",
+                    "offsetY",
+                    item.offsetY,
+                    "number"
+                )}
+
+            </div>
+
+        `;
+
+    }
+
+    function readTransform(values) {
+
+        return {
+
+            scale: clamp(
+                number(values.scale, 1),
+                0.1,
+                10
+            ),
+
+            rotation: number(values.rotation),
+
+            opacity: clamp(
+                number(values.opacity, 100) / 100,
+                0,
+                1
+            ),
+
+            anchor: values.anchor,
+
+            offsetX: number(values.offsetX),
+
+            offsetY: number(values.offsetY)
+
+        };
+
+    }
+
+    function assetTransformDialog() {
+
+        modal(
+
+            "Asset placement",
+
+            transformFields(state.assetTransform),
+
+            values => {
+
+                state.assetTransform =
+                    readTransform(values);
+
+            }
+
+        );
+
+    }
+
+    function selectedTile() {
+
+        if (state.selection.size !== 1) return null;
+
+        return mapContent().tiles[
+            [...state.selection][0]
+        ];
+
+    }
+
+    function editPlacement(id) {
+
+        const placement = selectedTile()?.assets.find(
+            item => item.id === id
+        );
+
+        if (!placement) return;
+
+        modal(
+
+            "Edit placed asset",
+
+            transformFields(placement),
+
+            values => {
+
+                edit(() => {
+
+                    Object.assign(
+                        placement,
+                        readTransform(values)
+                    );
+
+                });
+
+            }
+
+        );
+
+    }
+
+    /* =====================================================
+       28 — TERRITORY LIBRARY
+       ===================================================== */
+
+    function territoryLibrary() {
+
+        modal(
+
+            "Territorial layers",
+
+            button("+ Territory", "new-territory") +
+
+            state.map.territories.map(item => `
+
+                <div class="atlas-list-row">
+
+                    <i class="atlas-color-sample"
+                       style="background:${esc(item.color)}">
+                    </i>
+
+                    <div>
+
+                        <strong>${esc(item.name)}</strong>
+
+                        <small>${esc(item.type)}</small>
+
+                    </div>
+
+                    ${button(
+                        item.visible === false
+                            ? "Show"
+                            : "Hide",
+                        "toggle-territory",
+                        item.id
+                    )}
+
+                    ${button(
+                        "Edit",
+                        "edit-territory",
+                        item.id
+                    )}
+
+                    ${button(
+                        "×",
+                        "delete-territory",
+                        item.id
+                    )}
+
+                </div>
+
+            `).join("")
+
+        );
+
+    }
+
+    function territoryDialog(id = "") {
+
+        const existing = territory(id);
+
+        modal(
+
+            existing ? "Edit territory" : "New territory",
+
+            field(
+                "Name",
+                "name",
+                existing?.name || ""
+            ) +
+
+            selectField(
+
+                "Layer classification",
+
+                "type",
+
+                TERRITORY_TYPES.map(type => [
+                    type,
+                    type
+                ]),
+
+                existing?.type || "Political"
+
+            ) +
+
+            field(
+                "Colour",
+                "color",
+                existing?.color || "#b88b58",
+                "color"
+            ) +
+
+            field(
+                "Opacity %",
+                "opacity",
+                Math.round(
+                    (existing?.opacity ?? 0.35) * 100
+                ),
+                "number"
+            ) +
+
+            selectField(
+
+                "Linked archive article",
+
+                "articleId",
+
+                articleOptions(),
+
+                existing?.articleId || ""
+
+            ),
+
+            values => {
+
+                edit(() => {
+
+                    const data = {
+
+                        name: requiredName(values.name),
+
+                        type: values.type,
+
+                        color: values.color,
+
+                        opacity: clamp(
+                            number(values.opacity) / 100,
+                            0,
+                            1
+                        ),
+
+                        articleId:
+                            values.articleId || null
+
+                    };
+
+                    if (existing) {
+
+                        Object.assign(existing, data);
+
+                    } else {
+
+                        const item = {
+
+                            id: uid(),
+
+                            visible: true,
+
+                            ...data
+
+                        };
+
+                        state.map.territories.push(item);
+
+                        state.territoryId = item.id;
+
+                    }
+
+                });
+
+            }
+
+        );
+
+    }
+
+    function deleteTerritory(id) {
+
+        ask(
+
+            "Delete territory?",
+
+            "Its claims will be removed from every historical state of this map.",
+
+            () => {
+
+                edit(() => {
+
+                    state.map.territories =
+                        state.map.territories.filter(
+                            item => item.id !== id
+                        );
+
+                    state.map.snapshots.forEach(snap => {
+
+                        Object.values(
+                            snap.content.tiles
+                        ).forEach(tile => {
+
+                            tile.claims =
+                                tile.claims.filter(
+                                    claim => claim !== id
+                                );
+
+                        });
+
+                    });
+
+                });
+
+            }
+
+        );
+
+    }
+
+    /* =====================================================
+       29 — CIVILIZATIONS & FOG
+       ===================================================== */
+
+    function civilizationDialog() {
+
+        modal(
+
+            "New knowledge layer",
+
+            field("Civilization name", "name") +
+
+            selectField(
+                "Linked archive article",
+                "articleId",
+                articleOptions()
+            ) +
+
+            selectField(
+                "Initial knowledge",
+                "initial",
+                [
+                    ["known", "Entire map known"],
+                    ["unknown", "Entire map concealed"]
+                ]
+            ),
+
+            values => {
+
+                edit(() => {
+
+                    const item = {
+
+                        id: uid(),
+
+                        name: requiredName(values.name),
+
+                        articleId:
+                            values.articleId || null
+
+                    };
+
+                    state.map.civilizations.push(item);
+
+                    state.civilizationId = item.id;
+
+                    if (values.initial === "unknown") {
+
+                        Object.values(
+                            mapContent().tiles
+                        ).forEach(tile => {
+
+                            tile.hiddenFrom.push(item.id);
+
+                        });
+
+                    }
+
+                });
+
+            }
+
+        );
+
+    }
+
+    function fogSettings() {
+
+        modal(
+
+            "Knowledge & exploration",
+
+            selectField(
+
+                "View map through",
+
+                "civilizationId",
+
+                [
+
+                    ["", "Omniscient view"],
+
+                    ...state.map.civilizations.map(item => [
+                        item.id,
+                        item.name
+                    ])
+
+                ],
+
+                state.civilizationId
+
+            ) +
+
+            button(
+                "+ Civilization",
+                "new-civilization"
+            ) +
+
+            button(
+                "Conceal entire map",
+                "conceal-all"
+            ) +
+
+            button(
+                "Reveal entire map",
+                "reveal-all"
+            ),
+
+            values => {
+
+                state.civilizationId =
+                    values.civilizationId;
+
+                renderInspector();
+                requestDraw();
+
+            }
+
+        );
+
+    }
+
+    /* =====================================================
+       30 — GEOGRAPHICAL LABELS
+       ===================================================== */
+
+    function labelDialog(q, r, id = "") {
+
+        const existing = mapContent().labels.find(
+            item => item.id === id
+        );
+
+        const item = existing || {
+
+            text: "",
+            font: "Cormorant Garamond",
+            size: 22,
+            color: "#eee5d6",
+            weight: 400,
+            rotation: 0,
+            offsetX: 0,
+            offsetY: 0,
+            opacity: 1
+
+        };
+
+        modal(
+
+            existing ? "Edit label" : "Geographical label",
+
+            field("Text", "text", item.text) +
+
+            selectField(
+
+                "Font",
+
+                "font",
+
+                [
+                    "Cormorant Garamond",
+                    "Jost",
+                    "Cinzel",
+                    "Libre Baskerville",
+                    "IM Fell English",
+                    "Great Vibes",
+                    "JetBrains Mono"
+                ].map(font => [font, font]),
+
+                item.font
+
+            ) +
+
+            `<div class="ae-form-grid">
+
+                ${field(
+                    "Size",
+                    "size",
+                    item.size,
+                    "number"
+                )}
+
+                ${field(
+                    "Colour",
+                    "color",
+                    item.color,
+                    "color"
+                )}
+
+                ${selectField(
+                    "Weight",
+                    "weight",
+                    [
+                        [300, "Light"],
+                        [400, "Regular"],
+                        [500, "Medium"],
+                        [700, "Bold"]
+                    ],
+                    item.weight
+                )}
+
+                ${field(
+                    "Rotation",
+                    "rotation",
+                    item.rotation,
+                    "number"
+                )}
+
+                ${field(
+                    "Horizontal offset",
+                    "offsetX",
+                    item.offsetX,
+                    "number"
+                )}
+
+                ${field(
+                    "Vertical offset",
+                    "offsetY",
+                    item.offsetY,
+                    "number"
+                )}
+
+                ${field(
+                    "Opacity %",
+                    "opacity",
+                    Math.round(item.opacity * 100),
+                    "number"
+                )}
+
+            </div>`,
+
+            values => {
+
+                edit(() => {
+
+                    const data = {
+
+                        q,
+                        r,
+
+                        text: requiredName(values.text),
+
+                        font: values.font,
+
+                        size: clamp(
+                            number(values.size, 22),
+                            5,
+                            200
+                        ),
+
+                        color: values.color,
+
+                        weight: number(values.weight, 400),
+
+                        rotation: number(values.rotation),
+
+                        offsetX: number(values.offsetX),
+
+                        offsetY: number(values.offsetY),
+
+                        opacity: clamp(
+                            number(values.opacity, 100) / 100,
+                            0,
+                            1
+                        )
+
+                    };
+
+                    if (existing) {
+
+                        Object.assign(existing, data);
+
+                    } else {
+
+                        mapContent().labels.push({
+
+                            id: uid(),
+
+                            ...data
+
+                        });
+
+                    }
+
+                });
+
+            }
+
+        );
+
+    }
+
+    /* =====================================================
+       31 — SETTLEMENTS & LANDMARKS
+       ===================================================== */
+
+    function settlementDialog(q, r, id = "") {
+
+        const existing = mapContent().settlements.find(
+            item => item.id === id
+        );
+
+        modal(
+
+            existing ? "Edit settlement" : "New settlement",
+
+            field(
+                "Name",
+                "name",
+                existing?.name || ""
+            ) +
+
+            selectField(
+
+                "Classification",
+
+                "type",
+
+                [
+                    "Capital",
+                    "City",
+                    "Town",
+                    "Village",
+                    "Fortress",
+                    "Port",
+                    "Ruins",
+                    "Landmark"
+                ].map(type => [type, type]),
+
+                existing?.type || "City"
+
+            ) +
+
+            field(
+                "Marker colour",
+                "color",
+                existing?.color || "#e6bd8b",
+                "color"
+            ) +
+
+            field(
+                "Population",
+                "population",
+                existing?.population || "",
+                "number"
+            ) +
+
+            selectField(
+
+                "Archive article",
+
+                "articleId",
+
+                articleOptions(),
+
+                existing?.articleId || ""
+
+            ) +
+
+            `<label class="ae-form-field">
+
+                <span>Notes</span>
+
+                <textarea class="archive-field"
+                          name="notes">${esc(
+                    existing?.notes || ""
+                )}</textarea>
+
+            </label>`,
+
+            values => {
+
+                edit(() => {
+
+                    const data = {
+
+                        q,
+                        r,
+
+                        name: requiredName(values.name),
+
+                        type: values.type,
+
+                        color: values.color,
+
+                        population:
+                            values.population === ""
+                                ? null
+                                : Math.max(
+                                    0,
+                                    number(values.population)
+                                ),
+
+                        articleId:
+                            values.articleId || null,
+
+                        notes: values.notes
+
+                    };
+
+                    if (existing) {
+
+                        Object.assign(existing, data);
+
+                    } else {
+
+                        mapContent().settlements.push({
+
+                            id: uid(),
+
+                            ...data
+
+                        });
+
+                    }
+
+                });
+
+            }
+
+        );
+
+    }
+
+    /* =====================================================
+       32 — MAP OBJECT MANAGEMENT
+       ===================================================== */
+
+    function objectsDialog(tileOnly = false) {
+
+        const content = mapContent();
+
+        const tile = tileOnly ? selectedTile() : null;
+
+        const matches = item =>
+            !tile ||
+            (item.q === tile.q && item.r === tile.r);
+
+        modal(
+
+            tileOnly ? "Hex objects" : "Map objects",
+
+            `<h3 class="ae-form-heading">
+                Settlements
+            </h3>
+
+            ${content.settlements
+                .filter(matches)
+                .map(item => `
+
+                    <div class="atlas-list-row">
+
+                        <div>
+
+                            <strong>${esc(item.name)}</strong>
+
+                            <small>${esc(item.type)}</small>
+
+                        </div>
+
+                        ${item.articleId ? button(
+                            "Article",
+                            "open-article",
+                            item.articleId
+                        ) : ""}
+
+                        ${button(
+                            "Edit",
+                            "edit-settlement",
+                            item.id
+                        )}
+
+                        ${button(
+                            "×",
+                            "delete-object",
+                            `settlements|${item.id}`
+                        )}
+
+                    </div>
+
+                `).join("")}
+
+            <h3 class="ae-form-heading">
+                Geographical labels
+            </h3>
+
+            ${content.labels
+                .filter(matches)
+                .map(item => `
+
+                    <div class="atlas-list-row">
+
+                        <span>${esc(item.text)}</span>
+
+                        ${button(
+                            "Edit",
+                            "edit-label",
+                            item.id
+                        )}
+
+                        ${button(
+                            "×",
+                            "delete-object",
+                            `labels|${item.id}`
+                        )}
+
+                    </div>
+
+                `).join("")}
+
+            <h3 class="ae-form-heading">
+                Infrastructure
+            </h3>
+
+            ${content.paths
+                .filter(path =>
+                    !tile ||
+                    path.points.some(matches)
+                )
+                .map(path => `
+
+                    <div class="atlas-list-row">
+
+                        <span>
+                            ${esc(path.name || path.type)}
+                        </span>
+
+                        ${button(
+                            "Edit",
+                            "edit-path",
+                            path.id
+                        )}
+
+                        ${button(
+                            "×",
+                            "delete-object",
+                            `paths|${path.id}`
+                        )}
+
+                    </div>
+
+                `).join("")}`
+
+        );
+
+    }
+
+    function pathDialog(id) {
+
+        const path = mapContent().paths.find(
+            item => item.id === id
+        );
+
+        if (!path) return;
+
+        modal(
+
+            "Infrastructure",
+
+            field("Name", "name", path.name) +
+
+            field(
+                "Width",
+                "width",
+                path.width || 3,
+                "number"
+            ) +
+
+            field(
+                "Colour",
+                "color",
+                path.color ||
+                (
+                    path.type === "river"
+                        ? "#66b5ce"
+                        : "#d0b38a"
+                ),
+                "color"
+            ),
+
+            values => {
+
+                edit(() => {
+
+                    path.name = values.name;
+
+                    path.width = clamp(
+                        number(values.width, 3),
+                        0.5,
+                        20
+                    );
+
+                    path.color = values.color;
+
+                });
+
+            }
+
+        );
+
+    }
+
+    /* =====================================================
+       33 — HISTORICAL ATLAS
+       ===================================================== */
+
+    function sortedSnapshots() {
+
+        return [...state.map.snapshots].sort(
+            (a, b) => a.date - b.date
+        );
+
+    }
+
+    function renderTimeline() {
+
+        const root = $("#atlas-timeline");
+
+        if (!root || !state.map) return;
+
+        const snapshots = sortedSnapshots();
+
+        const index = snapshots.findIndex(
+            item => item.id === state.snapshotId
+        );
+
+        const current = snapshot();
+
+        root.innerHTML = `
+
+            <div class="atlas-timeline-heading">
+
+                <div>
+
+                    <span class="archive-eyebrow">
+                        Historical atlas
+                    </span>
+
+                    <strong>${esc(current.name)}</strong>
+
+                </div>
+
+                <span>${esc(String(current.date))}</span>
+
+                ${button("+ State", "new-snapshot")}
+
+                ${button("···", "history")}
+
+            </div>
+
+            <input class="atlas-timeline-slider"
+                   type="range"
+                   min="0"
+                   max="${Math.max(0, snapshots.length - 1)}"
+                   value="${Math.max(0, index)}"
+                   ${snapshots.length < 2 ? "disabled" : ""}
+                   data-atlas-control="timeline">
+
+            <div class="atlas-timeline-dates">
+
+                <span>${snapshots[0].date}</span>
+
+                <span>
+                    ${snapshots[snapshots.length - 1].date}
+                </span>
+
+            </div>
+
+        `;
+
+    }
+
+    function switchSnapshot(id) {
+
+        if (
+            !state.map.snapshots.some(
+                item => item.id === id
+            )
+        ) return;
+
+        state.snapshotId = id;
+
+        state.map.activeSnapshotId = id;
+
+        state.selection.clear();
+
+        state.pathStart = null;
+
+        markDirty();
+
+        renderTimeline();
+        renderInspector();
+
+        requestDraw();
+
+    }
+
+    function snapshotDialog(id = "") {
+
+        const existing = state.map.snapshots.find(
+            item => item.id === id
+        );
+
+        const wb = app.getModule("worldbuilding") || {};
+
+        const calendars = wb.calendars || [];
+
+        const events = wb.events || [];
+
+        modal(
+
+            existing
+                ? "Edit historical state"
+                : "New historical state",
+
+            field(
+                "State name",
+                "name",
+                existing?.name || ""
+            ) +
+
+            field(
+                "Chronological date",
+                "date",
+                existing?.date ?? snapshot().date + 1,
+                "number"
+            ) +
+
+            selectField(
+
+                "Chronicle calendar",
+
+                "calendarId",
+
+                [
+
+                    ["", "Independent chronology"],
+
+                    ...calendars.map(item => [
+                        item.id,
+                        item.name
+                    ])
+
+                ],
+
+                existing?.calendarId || ""
+
+            ) +
+
+            selectField(
+
+                "Linked Chronicle event",
+
+                "chronicleEventId",
+
+                [
+
+                    ["", "No linked event"],
+
+                    ...events.map(item => [
+                        item.id,
+                        item.name || item.title || "Event"
+                    ])
+
+                ],
+
+                existing?.chronicleEventId || ""
+
+            ) +
+
+            (!existing ? `
+                <p>
+                    The current geography, settlements,
+                    territories and knowledge layers will
+                    be copied into the new historical state.
+                </p>
+            ` : ""),
+
+            values => {
+
+                edit(() => {
+
+                    const data = {
+
+                        name: requiredName(values.name),
+
+                        date: number(values.date),
+
+                        calendarId:
+                            values.calendarId || null,
+
+                        chronicleEventId:
+                            values.chronicleEventId || null
+
+                    };
+
+                    if (existing) {
+
+                        Object.assign(existing, data);
+
+                    } else {
+
+                        const item = {
+
+                            id: uid(),
+
+                            content: clone(mapContent()),
+
+                            ...data
+
+                        };
+
+                        state.map.snapshots.push(item);
+
+                        state.snapshotId = item.id;
+
+                        state.map.activeSnapshotId =
+                            item.id;
+
+                    }
+
+                });
+
+            }
+
+        );
+
+    }
+
+    function historyDialog() {
+
+        modal(
+
+            "Historical states",
+
+            button("+ New state", "new-snapshot") +
+
+            sortedSnapshots().map(item => `
+
+                <div class="atlas-list-row">
+
+                    <div>
+
+                        <strong>${esc(item.name)}</strong>
+
+                        <small>${item.date}</small>
+
+                    </div>
+
+                    ${button(
+                        "Open",
+                        "open-snapshot",
+                        item.id
+                    )}
+
+                    ${button(
+                        "Edit",
+                        "edit-snapshot",
+                        item.id
+                    )}
+
+                    ${state.map.snapshots.length > 1
+                        ? button(
+                            "×",
+                            "delete-snapshot",
+                            item.id
+                        )
+                        : ""}
+
+                </div>
+
+            `).join("")
+
+        );
+
+    }
+
+    function deleteSnapshot(id) {
+
+        if (state.map.snapshots.length <= 1) return;
+
+        ask(
+
+            "Delete historical state?",
+
+            "Other historical states will remain unchanged.",
+
+            () => {
+
+                edit(() => {
+
+                    state.map.snapshots =
+                        state.map.snapshots.filter(
+                            item => item.id !== id
+                        );
+
+                    if (state.snapshotId === id) {
+
+                        state.snapshotId =
+                            sortedSnapshots()[0].id;
+
+                    }
+
+                    state.map.activeSnapshotId =
+                        state.snapshotId;
+
+                });
+
+            }
+
+        );
+
+    }
+
+    /* =====================================================
+       34 — NESTED REGIONAL MAPS
+       ===================================================== */
+
+    function createRegion() {
+
+        if (!state.selection.size) {
+
+            app.notify(
+                "Atlas",
+                "Select one or more parent hexes first."
+            );
+
+            return;
+
+        }
+
+        const options = {
+
+            parentMapId: state.map.id,
+
+            parentSnapshotId: state.snapshotId,
+
+            parentTiles: [...state.selection],
+
+            scale: state.map.scale / 10
+
+        };
+
+        newMapDialog(options);
+
+    }
+
+    function regionsDialog() {
+
+        const children = atlas().maps.filter(
+            map => map.parentMapId === state.map.id
+        );
+
+        const parent = atlas().maps.find(
+            map => map.id === state.map.parentMapId
+        );
+
+        modal(
+
+            "Regional atlas",
+
+            (parent ? `
+
+                <h3 class="ae-form-heading">
+                    Parent geography
+                </h3>
+
+                <div class="atlas-list-row">
+
+                    <strong>${esc(parent.name)}</strong>
+
+                    ${button(
+                        "Open",
+                        "open-map",
+                        parent.id
+                    )}
+
+                </div>
+
+            ` : "") +
+
+            button(
+                "+ Region from selection",
+                "create-region"
+            ) +
+
+            children.map(map => `
+
+                <div class="atlas-list-row">
+
+                    <div>
+
+                        <strong>${esc(map.name)}</strong>
+
+                        <small>
+                            ${map.parentTiles.length}
+                            parent hexes ·
+                            ${map.scale} ${esc(map.scaleUnit)}
+                        </small>
+
+                    </div>
+
+                    ${button(
+                        "Locate",
+                        "locate-region",
+                        map.id
+                    )}
+
+                    ${button(
+                        "Open",
+                        "open-map",
+                        map.id
+                    )}
+
+                </div>
+
+            `).join("")
+
+        );
+
+    }
+
+    function locateRegion(id) {
+
+        const region = atlas().maps.find(
+            map => map.id === id
+        );
+
+        if (!region) return;
+
+        if (
+            region.parentSnapshotId &&
+            state.map.snapshots.some(
+                item => item.id === region.parentSnapshotId
+            )
+        ) {
+
+            switchSnapshot(region.parentSnapshotId);
+
+        }
+
+        state.selection = new Set(
+            region.parentTiles.filter(
+                id => mapContent().tiles[id]
+            )
+        );
+
+        closeModal();
+
+        setTool("select");
+
+    }
+
+    /* =====================================================
+       35 — MAP BOOKMARKS
+       ===================================================== */
+
+    function bookmarkDialog() {
+
+        modal(
+
+            "Map bookmarks",
+
+            button("+ Save current view", "new-bookmark") +
+
+            state.map.bookmarks.map(item => `
+
+                <div class="atlas-list-row">
+
+                    <strong>${esc(item.name)}</strong>
+
+                    ${button(
+                        "Go",
+                        "open-bookmark",
+                        item.id
+                    )}
+
+                    ${button(
+                        "×",
+                        "delete-bookmark",
+                        item.id
+                    )}
+
+                </div>
+
+            `).join("")
+
+        );
+
+    }
+
+    function newBookmark() {
+
+        modal(
+
+            "Save map view",
+
+            field("Bookmark name", "name"),
+
+            values => {
+
+                edit(() => {
+
+                    state.map.bookmarks.push({
+
+                        id: uid(),
+
+                        name: requiredName(values.name),
+
+                        camera: clone(state.camera),
+
+                        perspective:
+                            state.map.perspective,
+
+                        snapshotId:
+                            state.snapshotId,
+
+                        civilizationId:
+                            state.civilizationId
+
+                    });
+
+                });
+
+            }
+
+        );
+
+    }
+
+    function openBookmark(id) {
+
+        const item = state.map.bookmarks.find(
+            bookmark => bookmark.id === id
+        );
+
+        if (!item) return;
+
+        switchSnapshot(item.snapshotId);
+
+        state.camera = clone(item.camera);
+
+        state.map.perspective = item.perspective;
+
+        state.civilizationId =
+            item.civilizationId || "";
+
+        closeModal();
+
+        renderEditor();
+
+    }
+
+    /* =====================================================
+       36 — MAP LAYERS & SETTINGS
+       ===================================================== */
+
+    function layersDialog() {
+
+        modal(
+
+            "Visible layers",
+
+            Object.entries(state.map.layers)
+                .map(([name, visible]) => `
+
+                    <label class="ae-checkbox">
+
+                        <input type="checkbox"
+                               name="${esc(name)}"
+                               ${visible ? "checked" : ""}>
+
+                        ${esc(
+                            name.charAt(0).toUpperCase() +
+                            name.slice(1)
+                        )}
+
+                    </label>
+
+                `).join("") +
+
+            button(
+                "Civilization view",
+                "fog-settings"
+            ),
+
+            values => {
+
+                edit(() => {
+
+                    Object.keys(state.map.layers)
+                        .forEach(name => {
+
+                            state.map.layers[name] =
+                                values[name] === "on";
+
+                        });
+
+                });
+
+            }
+
+        );
+
+    }
+
+    function mapSettings() {
+
+        modal(
+
+            "Map configuration",
+
+            field(
+                "Map name",
+                "name",
+                state.map.name
+            ) +
+
+            field(
+                "Description",
+                "description",
+                state.map.description
+            ) +
+
+            field(
+                "Distance between hex centers",
+                "scale",
+                state.map.scale,
+                "number"
+            ) +
+
+            field(
+                "Scale unit",
+                "scaleUnit",
+                state.map.scaleUnit
+            ) +
+
+            field(
+                "Background",
+                "background",
+                state.map.background,
+                "color"
+            ) +
+
+            field(
+                "Maximum elevation level",
+                "maxElevation",
+                Math.max(
+                    ...state.map.elevationLevels
+                ),
+                "number"
+            ) +
+
+            selectField(
+
+                "Linked archive article",
+
+                "articleId",
+
+                articleOptions(),
+
+                state.map.articleId || ""
+
+            ),
+
+            values => {
+
+                edit(() => {
+
+                    state.map.name =
+                        requiredName(values.name);
+
+                    state.map.description =
+                        values.description;
+
+                    state.map.scale = Math.max(
+                        0.001,
+                        number(values.scale, 100)
+                    );
+
+                    state.map.scaleUnit =
+                        values.scaleUnit || "km";
+
+                    state.map.background =
+                        values.background;
+
+                    const max = clamp(
+                        Math.round(
+                            number(values.maxElevation, 10)
+                        ),
+                        1,
+                        30
+                    );
+
+                    state.map.elevationLevels =
+                        Array.from(
+                            { length: max + 1 },
+                            (_, index) => index
+                        );
+
+                    state.map.articleId =
+                        values.articleId || null;
+
+                });
+
+                renderEditor();
+
+            }
+
+        );
+
+    }
+
+    function editorOptions() {
+
+        modal(
+
+            state.map.name,
+
+            `<div class="archive-action-list">
+
+                ${button(
+                    "Map configuration",
+                    "map-settings"
+                )}
+
+                ${button(
+                    "Map objects",
+                    "objects"
+                )}
+
+                ${button(
+                    "Historical states",
+                    "history"
+                )}
+
+                ${button(
+                    "Fog of war",
+                    "fog-settings"
+                )}
+
+                ${button(
+                    "Export PNG",
+                    "export-png"
+                )}
+
+                ${button(
+                    "Export editable map",
+                    "export-json"
+                )}
+
+                ${button(
+                    "Save now",
+                    "save-now"
+                )}
+
+                ${state.map.articleId ? button(
+                    "Linked article",
+                    "open-article",
+                    state.map.articleId
+                ) : ""}
+
+            </div>`
+
+        );
+
+    }
+
+    /* =====================================================
+       37 — MAP EXPORT
+       ===================================================== */
+
+    function download(blob, filename) {
+
+        const url = URL.createObjectURL(blob);
+
+        const anchor = document.createElement("a");
+
+        anchor.href = url;
+        anchor.download = filename;
+
+        document.body.appendChild(anchor);
+
+        anchor.click();
+        anchor.remove();
+
+        setTimeout(() => {
+
+            URL.revokeObjectURL(url);
+
+        }, 3000);
+
+    }
+
+    function filename(name) {
+
+        return String(name)
+            .replace(/[\\/:*?"<>|]/g, "-")
+            .trim() || "Aether-Atlas";
+
+    }
+
+    function exportMap(map) {
+
+        if (!map) return;
+
+        const payload = {
+
+            format: "aether-atlas-map",
+
+            version: 1,
+
+            exportedAt: now(),
+
+            map: clone(map),
+
+            terrains: clone(atlas().terrains),
+
+            assets: clone(atlas().assets)
+
+        };
+
+        download(
+
+            new Blob(
+                [JSON.stringify(payload, null, 2)],
+                { type: "application/json" }
+            ),
+
+            `${filename(map.name)}.atlas.json`
+
+        );
+
+    }
+
+    async function exportPNG() {
+
+        if (!state.canvas) return;
+
+        const camera = clone(state.camera);
+
+        closeModal();
+
+        fitMap();
+
+        draw({ exporting: true });
+
+        const blob = await new Promise(resolve => {
+
+            state.canvas.toBlob(
+                resolve,
+                "image/png"
+            );
+
+        });
+
+        state.camera = camera;
+
+        requestDraw();
+
+        if (!blob) {
+
+            throw new Error("PNG export failed.");
+
+        }
+
+        download(
+
+            blob,
+
+            `${filename(state.map.name)}-${snapshot().date}.png`
+
+        );
+
+    }
+
+    /* =====================================================
+       38 — INDIVIDUAL MAP IMPORT
+       ===================================================== */
+
+    function validateMapImport(payload) {
+
+        if (
+            payload?.format !== "aether-atlas-map" ||
+            payload.version !== 1
+        ) {
+
+            throw new Error(
+                "This is not a supported Atlas map."
+            );
+
+        }
+
+        const map = payload.map;
+
+        if (
+            !map ||
+            typeof map.name !== "string" ||
+            !Array.isArray(map.snapshots) ||
+            !map.snapshots.length
+        ) {
+
+            throw new Error("Invalid map structure.");
+
+        }
+
+        for (const snap of map.snapshots) {
+
+            if (
+                !snap.content ||
+                !snap.content.tiles ||
+                typeof snap.content.tiles !== "object"
+            ) {
+
+                throw new Error("Invalid historical state.");
+
+            }
+
+            for (
+                const [id, tile] of
+                Object.entries(snap.content.tiles)
+            ) {
+
+                if (
+                    !Number.isInteger(tile.q) ||
+                    !Number.isInteger(tile.r) ||
+                    id !== key(tile.q, tile.r)
+                ) {
+
+                    throw new Error("Invalid hex coordinates.");
+
+                }
+
+            }
+
+        }
+
+        return true;
+
+    }
+
+    async function importMap(file) {
+
+        const payload = JSON.parse(
+            await file.text()
+        );
+
+        validateMapImport(payload);
+
+        const map = clone(payload.map);
+
+        const base = createMap(
+            requiredName(map.name)
+        );
+
+        Object.keys(base).forEach(name => {
+
+            if (map[name] === undefined) {
+
+                map[name] = base[name];
+
+            }
+
+        });
+
+        map.id = uid();
+
+        map.parentMapId = null;
+        map.parentSnapshotId = null;
+        map.parentTiles = [];
+
+        map.folderId = null;
+
+        map.createdAt = now();
+        map.updatedAt = now();
+
+        const assetIds = new Map();
+
+        const terrainIds = new Map();
+
+        await saveMap();
+
+        await changeAtlas(module => {
+
+            for (const source of payload.assets || []) {
+
+                if (
+                    typeof source.name !== "string" ||
+                    !app.safeImage(source.src)
+                ) continue;
+
+                const existing = module.assets.find(
+                    item => item.src === source.src
+                );
+
+                if (existing) {
+
+                    assetIds.set(
+                        source.id,
+                        existing.id
+                    );
+
+                } else {
+
+                    const item = {
+
+                        ...clone(source),
+
+                        id: uid()
+
+                    };
+
+                    module.assets.push(item);
+
+                    assetIds.set(source.id, item.id);
+
+                }
+
+            }
+
+            for (const source of payload.terrains || []) {
+
+                if (
+                    typeof source.name !== "string" ||
+                    !/^#[0-9a-f]{6}$/i.test(source.color)
+                ) continue;
+
+                const item = {
+
+                    ...clone(source),
+
+                    id: uid(),
+
+                    variants: (source.variants || [])
+                        .filter(variant =>
+                            assetIds.has(variant.assetId)
+                        )
+                        .map(variant => ({
+
+                            ...variant,
+
+                            assetId:
+                                assetIds.get(variant.assetId)
+
+                        }))
+
+                };
+
+                terrainIds.set(source.id, item.id);
+
+                module.terrains.push(item);
+
+            }
+
+            map.snapshots.forEach(snap => {
+
+                snap.content.paths ||= [];
+                snap.content.labels ||= [];
+                snap.content.settlements ||= [];
+
+                Object.values(
+                    snap.content.tiles
+                ).forEach(tile => {
+
+                    Object.assign(
+
+                        tile,
+
+                        {
+
+                            ...createTile(tile.q, tile.r),
+
+                            ...tile
+
+                        }
+
+                    );
+
+                    tile.terrainId =
+                        terrainIds.get(tile.terrainId) ||
+                        "grassland";
+
+                    tile.assets = tile.assets
+                        .filter(item =>
+                            assetIds.has(item.assetId)
+                        )
+                        .map(item => ({
+
+                            ...item,
+
+                            assetId:
+                                assetIds.get(item.assetId)
+
+                        }));
+
+                });
+
+            });
+
+            module.maps.push(map);
+
+        });
+
+        await openMap(map.id);
+
+    }
+
+    /* =====================================================
+       39 — TOOL STATE
+       ===================================================== */
+
+    function setTool(tool) {
+
+        if (!TOOLS.some(item => item[0] === tool)) {
+
+            return;
+
+        }
+
+        state.tool = tool;
+
+        state.pathStart = null;
+
+        document.querySelectorAll(
+            "[data-atlas-action='tool']"
+        ).forEach(button => {
+
+            button.classList.toggle(
+
+                "is-active",
+
+                button.dataset.atlasValue === tool
+
+            );
+
+        });
+
+        if (state.canvas) {
+
+            state.canvas.style.cursor =
+                tool === "pan"
+                    ? "grab"
+                    : "crosshair";
+
+        }
+
+        renderInspector();
+        requestDraw();
+
+    }
+
+    function refreshAtlas() {
+
+        if (app.getPage() === "atlas-editor") {
+
+            renderInspector();
+            requestDraw();
+
+        } else if (app.getPage() === "atlas") {
+
+            renderLibrary();
+
+        }
+
+    }
+
+    /* =====================================================
+       40 — ACTION REGISTRY
+       ===================================================== */
+
+    const actions = {
+
+        "close-dialog": closeModal,
+
+        "hub": () => app.navigate("wb-hub"),
+
+        "new-map": () => newMapDialog(),
+
+        "open-map": openMap,
+
+        "map-options": mapOptions,
+
+        "rename-map": renameMap,
+
+        "duplicate-map": duplicateMap,
+
+        "delete-map": deleteMap,
+
+        "new-folder": () => folderDialog(),
+
+        "rename-folder": folderDialog,
+
+        "delete-folder": deleteFolder,
+
+        "leave-editor": () => leaveEditor(),
+
+        "tool": setTool,
+
+        "undo": undo,
+
+        "redo": redo,
+
+        "fit": fitMap,
+
+        "zoom-in": () => zoomAt(
+            1.25,
+            state.width / 2,
+            state.height / 2
+        ),
+
+        "zoom-out": () => zoomAt(
+            0.8,
+            state.width / 2,
+            state.height / 2
+        ),
+
+        "perspective": () => {
+
+            edit(() => {
+
+                state.map.perspective =
+                    state.map.perspective === "2d"
+                        ? "2.5d"
+                        : "2d";
+
+            });
+
+            renderEditor();
+
+        },
+
+        "grid": () => {
+
+            edit(() => {
+
+                state.map.grid = !state.map.grid;
+
+            });
+
+        },
+
+        "layers": layersDialog,
+
+        "map-settings": mapSettings,
+
+        "editor-options": editorOptions,
+
+        "choose-terrain": id => {
+
+            state.terrainId = id;
+
+            state.variantId = "";
+
+            renderInspector();
+
+        },
+
+        "choose-asset": id => {
+
+            state.assetId = id;
+
+            renderInspector();
+
+        },
+
+        "choose-territory": id => {
+
+            state.territoryId = id;
+
+            renderInspector();
+
+        },
+
+        "multi-select": () => {
+
+            state.multiSelect = !state.multiSelect;
+
+            renderInspector();
+
+        },
+
+        "select-all": () => {
+
+            state.selection = new Set(
+                Object.keys(mapContent().tiles)
+            );
+
+            renderInspector();
+            requestDraw();
+
+        },
+
+        "clear-selection": () => {
+
+            state.selection.clear();
+
+            renderInspector();
+            requestDraw();
+
+        },
+
+        "copy": copySelection,
+
+        "paste": pasteSelection,
+
+        "delete-selection": deleteSelection,
+
+        "tile-properties": tileProperties,
+
+        "paint-selection": () => {
+
+            edit(() => {
+
+                state.selection.forEach(id => {
+
+                    const tile = mapContent().tiles[id];
+
+                    if (tile) assignTerrain(tile);
+
+                });
+
+            });
+
+        },
+
+        "cancel-path": () => {
+
+            state.pathStart = null;
+
+            renderInspector();
+            requestDraw();
+
+        },
+
+        "terrains": terrainLibrary,
+
+        "new-terrain": () => terrainDialog(),
+
+        "edit-terrain": terrainDialog,
+
+        "terrain-variants": terrainVariants,
+
+        "existing-texture": existingTexture,
+
+        "remove-variant": async value => {
+
+            const [terrainId, variantId] =
+                value.split("|");
+
+            await changeAtlas(module => {
+
+                const item = module.terrains.find(
+                    type => type.id === terrainId
+                );
+
+                item.variants = item.variants.filter(
+                    variant => variant.id !== variantId
+                );
+
+            });
+
+            refreshAtlas();
+
+            terrainVariants(terrainId);
+
+        },
+
+        "assets": assetLibrary,
+
+        "upload-assets": () => uploadAssets(),
+
+        "upload-texture": uploadAssets,
+
+        "edit-asset": assetDialog,
+
+        "delete-asset": deleteAsset,
+
+        "asset-transform": assetTransformDialog,
+
+        "edit-placement": editPlacement,
+
+        "remove-placement": id => {
+
+            const tile = selectedTile();
+
+            if (!tile) return;
+
+            edit(() => {
+
+                tile.assets = tile.assets.filter(
+                    item => item.id !== id
+                );
+
+            });
+
+            tileProperties();
+
+        },
+
+        "territories": territoryLibrary,
+
+        "new-territory": () => territoryDialog(),
+
+        "edit-territory": territoryDialog,
+
+        "delete-territory": deleteTerritory,
+
+        "toggle-territory": id => {
+
+            edit(() => {
+
+                const item = territory(id);
+
+                item.visible =
+                    item.visible === false;
+
+            });
+
+            territoryLibrary();
+
+        },
+
+        "clear-claims": () => {
+
+            const tile = selectedTile();
+
+            if (!tile) return;
+
+            edit(() => {
+
+                tile.claims = [];
+
+            });
+
+            tileProperties();
+
+        },
+
+        "new-civilization": civilizationDialog,
+
+        "fog-settings": fogSettings,
+
+        "conceal-all": () => {
+
+            if (!state.civilizationId) return;
+
+            edit(() => {
+
+                Object.values(
+                    mapContent().tiles
+                ).forEach(tile => {
+
+                    if (
+                        !tile.hiddenFrom.includes(
+                            state.civilizationId
+                        )
+                    ) {
+
+                        tile.hiddenFrom.push(
+                            state.civilizationId
+                        );
+
+                    }
+
+                });
+
+            });
+
+        },
+
+        "reveal-all": () => {
+
+            if (!state.civilizationId) return;
+
+            edit(() => {
+
+                Object.values(
+                    mapContent().tiles
+                ).forEach(tile => {
+
+                    tile.hiddenFrom =
+                        tile.hiddenFrom.filter(
+                            id => id !==
+                                  state.civilizationId
+                        );
+
+                });
+
+            });
+
+        },
+
+        "objects": () => objectsDialog(),
+
+        "tile-objects": () => objectsDialog(true),
+
+        "edit-label": id => {
+
+            const item = mapContent().labels.find(
+                label => label.id === id
+            );
+
+            if (item) {
+
+                labelDialog(item.q, item.r, id);
+
+            }
+
+        },
+
+        "edit-settlement": id => {
+
+            const item =
+                mapContent().settlements.find(
+                    settlement => settlement.id === id
+                );
+
+            if (item) {
+
+                settlementDialog(item.q, item.r, id);
+
+            }
+
+        },
+
+        "edit-path": pathDialog,
+
+        "delete-object": value => {
+
+            const [collection, id] = value.split("|");
+
+            if (
+                !["labels", "settlements", "paths"]
+                    .includes(collection)
+            ) return;
+
+            edit(() => {
+
+                mapContent()[collection] =
+                    mapContent()[collection].filter(
+                        item => item.id !== id
+                    );
+
+            });
+
+            objectsDialog();
+
+        },
+
+        "history": historyDialog,
+
+        "new-snapshot": () => snapshotDialog(),
+
+        "edit-snapshot": snapshotDialog,
+
+        "delete-snapshot": deleteSnapshot,
+
+        "open-snapshot": id => {
+
+            switchSnapshot(id);
+
+            closeModal();
+
+        },
+
+        "regions": regionsDialog,
+
+        "create-region": createRegion,
+
+        "locate-region": locateRegion,
+
+        "bookmarks": bookmarkDialog,
+
+        "new-bookmark": newBookmark,
+
+        "open-bookmark": openBookmark,
+
+        "delete-bookmark": id => {
+
+            edit(() => {
+
+                state.map.bookmarks =
+                    state.map.bookmarks.filter(
+                        item => item.id !== id
+                    );
+
+            });
+
+            bookmarkDialog();
+
+        },
+
+        "export-json": async () => {
+
+            await saveMap();
+
+            exportMap(state.map);
+
+        },
+
+        "export-map-id": id => {
+
+            exportMap(
+                atlas().maps.find(
+                    map => map.id === id
+                )
+            );
+
+        },
+
+        "export-png": exportPNG,
+
+        "import-map": () => {
+
+            const input = $("#atlas-import-input");
+
+            input.value = "";
+
+            input.click();
+
+        },
+
+        "save-now": async () => {
+
+            await saveMap();
+
+            closeModal();
+
+            app.notify(
+                "Atlas",
+                "Map saved."
+            );
+
+        },
+
+        "open-article": async id => {
+
+            await saveMap();
+
+            closeModal();
+
+            stopRenderer();
+
+            await app.openArticle(id);
+
+        }
+
+    };
+
+    /* =====================================================
+       41 — INTERFACE EVENTS
+       ===================================================== */
+
+    function bindEvents() {
+
+        document.addEventListener(
+            "click",
+            async event => {
+
+                const button = event.target.closest(
+                    "[data-atlas-action]"
+                );
+
+                if (!button) return;
+
+                const action =
+                    actions[button.dataset.atlasAction];
+
+                if (!action) return;
+
+                event.preventDefault();
+
+                try {
+
+                    await action(
+                        button.dataset.atlasValue || ""
+                    );
+
+                } catch (error) {
+
+                    app.report(error);
+
+                }
+
+            }
+        );
+
+        document.addEventListener(
+            "input",
+            event => {
+
+                const target = event.target;
+
+                const control =
+                    target.dataset.atlasControl;
+
+                if (!control) return;
+
+                switch (control) {
+
+                    case "brush":
+
+                        state.brush = clamp(
+                            number(target.value, 1),
+                            1,
+                            6
+                        );
+
+                        if ($("#atlas-brush-value")) {
+
+                            $("#atlas-brush-value")
+                                .textContent = state.brush;
+
+                        }
+
+                        break;
+
+                    case "variant":
+
+                        state.variantId = target.value;
+
+                        break;
+
+                    case "elevation-mode":
+
+                        state.elevationMode = target.value;
+
+                        break;
+
+                    case "elevation-step":
+
+                        state.elevationStep = clamp(
+                            number(target.value, 1),
+                            1,
+                            10
+                        );
+
+                        break;
+
+                    case "civilization":
+
+                        state.civilizationId = target.value;
+
+                        requestDraw();
+
+                        break;
+
+                    case "timeline": {
+
+                        const item = sortedSnapshots()[
+                            Number(target.value)
+                        ];
+
+                        if (item) switchSnapshot(item.id);
+
+                        break;
+
+                    }
+
+                }
+
+            }
+        );
+
+        $("#atlas-asset-input")
+            .addEventListener(
+                "change",
+                async event => {
+
+                    try {
+
+                        await processAssets(
+                            [...event.target.files]
+                        );
+
+                    } catch (error) {
+
+                        app.report(error);
+
+                    }
+
+                    event.target.value = "";
+
+                }
+            );
+
+        $("#atlas-import-input")
+            .addEventListener(
+                "change",
+                async event => {
+
+                    try {
+
+                        const file = event.target.files[0];
+
+                        if (file) await importMap(file);
+
+                    } catch (error) {
+
+                        app.report(error);
+
+                    }
+
+                    event.target.value = "";
+
+                }
+            );
+
+        document.addEventListener(
+            "keydown",
+            event => {
+
+                if (
+                    app.getPage() !== "atlas-editor" ||
+                    $("#atlas-dialog")?.open ||
+                    event.target.matches(
+                        "input,textarea,select,[contenteditable]"
+                    )
+                ) return;
+
+                const modifier =
+                    event.ctrlKey || event.metaKey;
+
+                if (modifier && event.key.toLowerCase() === "z") {
+
+                    event.preventDefault();
+
+                    if (event.shiftKey) {
+
+                        redo();
+
+                    } else {
+
+                        undo();
+
+                    }
+
+                }
+
+                if (modifier && event.key.toLowerCase() === "y") {
+
+                    event.preventDefault();
+
+                    redo();
+
+                }
+
+                if (modifier && event.key.toLowerCase() === "c") {
+
+                    event.preventDefault();
+
+                    copySelection();
+
+                }
+
+                if (modifier && event.key.toLowerCase() === "v") {
+
+                    event.preventDefault();
+
+                    pasteSelection();
+
+                }
+
+            }
+        );
+
+    }
+
+    /* =====================================================
+       42 — WORLDBUILDING HUB INTEGRATION
+       ===================================================== */
+
+    function integrateHub() {
+
+        if (app.getPage() !== "wb-hub") return;
+
+        const root = $("#aether-page-root");
+
+        if (!root || $("#atlas-hub-card")) return;
+
+        const existing = root.querySelector(
+            ".wb-module-grid, .wb-hub-grid"
+        );
+
+        const target =
+            existing ||
+            root.querySelector(".wb-container");
+
+        if (!target) return;
+
+        const card = document.createElement("button");
+
+        card.id = "atlas-hub-card";
+
+        card.className = "wb-module-card atlas-hub-card";
+
+        card.type = "button";
+
+        card.innerHTML = `
+
+            <div class="wb-module-top">
+
+                <span>ATLAS</span>
+
+                <span>✧</span>
+
+            </div>
+
+            <h2>Atlas.</h2>
+
+            <p>
+                Geography, territories & historical maps
+            </p>
+
+        `;
+
+        card.addEventListener("click", () => {
+
+            app.navigate("atlas");
+
+        });
+
+        target.appendChild(card);
+
+    }
+
+    /* =====================================================
+       43 — ARCHIVE ARTICLE INTEGRATION
+       ===================================================== */
+
+    function linkedLocations(articleId) {
+
+        const result = [];
+
+        atlas().maps.forEach(map => {
+
+            if (map.articleId === articleId) {
+
+                result.push({
+
+                    mapId: map.id,
+
+                    mapName: map.name,
+
+                    type: "Map"
+
+                });
+
+            }
+
+            map.snapshots.forEach(snap => {
+
+                Object.values(
+                    snap.content.tiles
+                ).forEach(tile => {
+
+                    if (tile.articleId === articleId) {
+
+                        result.push({
+
+                            mapId: map.id,
+
+                            mapName: map.name,
+
+                            snapshotId: snap.id,
+
+                            q: tile.q,
+
+                            r: tile.r,
+
+                            type: "Hex",
+
+                            name: tile.name
+
+                        });
+
+                    }
+
+                });
+
+                snap.content.settlements.forEach(item => {
+
+                    if (item.articleId === articleId) {
+
+                        result.push({
+
+                            mapId: map.id,
+
+                            mapName: map.name,
+
+                            snapshotId: snap.id,
+
+                            q: item.q,
+
+                            r: item.r,
+
+                            type: "Settlement",
+
+                            name: item.name
+
+                        });
+
+                    }
+
+                });
+
+            });
+
+        });
+
+        return result;
+
+    }
+
+    async function openLocation(location) {
+
+        await openMap(location.mapId);
+
+        if (location.snapshotId) {
+
+            switchSnapshot(location.snapshotId);
+
+        }
+
+        if (
+            Number.isInteger(location.q) &&
+            Number.isInteger(location.r)
+        ) {
+
+            const tile = mapContent().tiles[
+                key(location.q, location.r)
+            ];
+
+            if (tile) {
+
+                const p = hexCenter(tile.q, tile.r);
+
+                state.camera.zoom = 1.5;
+
+                state.camera.x =
+                    -p.x * state.camera.zoom;
+
+                state.camera.y =
+                    -(p.y * tilt() -
+                      elevationOffset(tile)) *
+                    state.camera.zoom;
+
+                state.selection = new Set([
+                    key(tile.q, tile.r)
+                ]);
+
+                setTool("select");
+
+            }
+
+        }
+
+        requestDraw();
+
+    }
+
+    function integrateArticle() {
+
+        if (app.getPage() !== "article") return;
+
+        const id = app.getArticleId();
+
+        if (!id) return;
+
+        const content = $(
+            ".ae-article-page.is-reading .ae-article-content"
+        );
+
+        if (!content || $("#atlas-article-links")) return;
+
+        const locations = linkedLocations(id);
+
+        if (!locations.length) return;
+
+        const section = document.createElement("section");
+
+        section.id = "atlas-article-links";
+
+        section.className = "atlas-article-links";
+
+        section.innerHTML = `
+
+            <h3 class="ae-form-heading">
+                Atlas locations
+            </h3>
+
+            ${locations.map((location, index) => `
+
+                <button class="atlas-location-link"
+                        data-location-index="${index}">
+
+                    <strong>
+                        ${esc(
+                            location.name ||
+                            location.mapName
+                        )}
+                    </strong>
+
+                    <small>
+                        ${esc(location.mapName)} ·
+                        ${esc(location.type)}
+                    </small>
+
+                </button>
+
+            `).join("")}
+
+        `;
+
+        section.addEventListener(
+            "click",
+            event => {
+
+                const button = event.target.closest(
+                    "[data-location-index]"
+                );
+
+                if (!button) return;
+
+                const location = locations[
+                    Number(button.dataset.locationIndex)
+                ];
+
+                if (location) {
+
+                    openLocation(location)
+                        .catch(app.report);
+
+                }
+
+            }
+        );
+
+        content.appendChild(section);
+
+    }
+
+    /* =====================================================
+       44 — APPLICATION REGISTRATION
+       ===================================================== */
+
+    app.registerPage(
+        "atlas",
+        renderLibrary
+    );
+
+    app.registerPage(
+        "atlas-editor",
+        renderEditor
+    );
+
+    app.registerPage(
+        "wb-atlas",
+        renderLibrary
+    );
+
+    app.registerMenuAction(
+        "atlas",
+        () => app.navigate("atlas")
+    );
+
+    app.registerAction(
+        "atlas-open",
+        () => app.navigate("atlas")
+    );
+
+    app.registerStartup(
+
+        "atlas-module",
+
+        async () => {
+
+            bindEvents();
+
+            const root = $("#aether-page-root");
+
+            let scheduled = false;
+
+            const observer = new MutationObserver(() => {
+
+                if (scheduled) return;
+
+                scheduled = true;
+
+                requestAnimationFrame(() => {
+
+                    scheduled = false;
+
+                    integrateHub();
+
+                    integrateArticle();
+
+                    if (
+                        state.canvas &&
+                        !state.canvas.isConnected
+                    ) {
+
+                        saveMap().catch(app.report);
+
+                        stopRenderer();
+
+                    }
+
+                });
+
+            });
+
+            observer.observe(root, {
+
+                childList: true,
+
+                subtree: true
+
+            });
+
+        }
+
+    );
+
+    /* =====================================================
+       45 — PUBLIC ATLAS API
+       ===================================================== */
+
+    A.atlas = {
+
+        version: "3.0.0",
+
+        read: atlas,
+
+        open: () => app.navigate("atlas"),
+
+        openMap,
+
+        openLocation,
+
+        linkedLocations,
+
+        save: saveMap,
+
+        createMap,
+
+        createTile,
+
+        createContent,
+
+        defaultTerrains,
+
+        hexCenter,
+
+        pixelToHex,
+
+        hexDistance,
+
+        hexRange,
+
+        hexLine,
+
+        neighbors,
+
+        exportMap,
+
+        refresh: refreshAtlas,
+
+        getActiveMap() {
+
+            return state.map
+                ? clone(state.map)
+                : null;
+
+        },
+
+        getActiveSnapshot() {
+
+            return snapshot()
+                ? clone(snapshot())
+                : null;
+
+        },
+
+        getSelection() {
+
+            return [...state.selection];
+
+        }
+
+    };
+
+})();
+
+/* =========================================================
+   END — AETHER V3.0 ATLAS
+
+   Reserved for V3.1:
+
+   Advanced terrain blending
+   Natural elevation geometry
+   Directional lighting
+   Weighted texture variants
+   Advanced sprite depth
+   Smooth territorial boundaries
+   Curved geographical labels
+   Historical animation
+   Cartographic decorations
+   Geographical statistics
+   Advanced map export
+   ========================================================= */
