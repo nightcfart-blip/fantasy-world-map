@@ -5445,3 +5445,2296 @@
    - Historical transitions
    - Procedural generation parameters
    ========================================================= */
+
+/* =========================================================
+   AETHER V3.1 — CARTOGRAPHIC STUDIO DATA
+   Append after the complete V3.0 data.js.
+   ========================================================= */
+
+(() => {
+
+    "use strict";
+
+    const A = window.Aether;
+
+    const MODULE = "atlasStudio";
+
+    const VERSION = 1;
+
+    A.config.version = "3.1";
+
+    A.config.features = {
+
+        ...(A.config.features || {}),
+
+        atlas: true,
+
+        cartographicStudio: true,
+
+        terrainBlending: true,
+
+        geographicalStatistics: true,
+
+        historicalComparison: true,
+
+        discoveryDates: true,
+
+        advancedMapExport: true
+
+    };
+
+    /* =====================================================
+       01 — GENERAL UTILITIES
+       ===================================================== */
+
+    const clone = value =>
+        structuredClone(value);
+
+    const object = value =>
+
+        value &&
+        typeof value === "object" &&
+        !Array.isArray(value)
+
+            ? value
+
+            : {};
+
+    const array = value =>
+
+        Array.isArray(value) ? value : [];
+
+    const string = (value, fallback = "") =>
+
+        typeof value === "string"
+
+            ? value
+
+            : fallback;
+
+    const bool = (value, fallback = false) =>
+
+        typeof value === "boolean"
+
+            ? value
+
+            : fallback;
+
+    const number = (value, fallback = 0) => {
+
+        if (
+
+            value === null ||
+
+            value === undefined ||
+
+            value === ""
+
+        ) return fallback;
+
+        const result = Number(value);
+
+        return Number.isFinite(result)
+
+            ? result
+
+            : fallback;
+
+    };
+
+    const clamp = (value, min, max, fallback) =>
+
+        Math.max(
+
+            min,
+
+            Math.min(
+
+                max,
+
+                number(value, fallback)
+
+            )
+
+        );
+
+    const integer = (value, min, max, fallback) =>
+
+        Math.round(
+
+            clamp(value, min, max, fallback)
+
+        );
+
+    const choice = (value, options, fallback) =>
+
+        options.includes(value)
+
+            ? value
+
+            : fallback;
+
+    const validId = value =>
+
+        typeof value === "string" &&
+
+        /^[a-zA-Z0-9_-]{1,200}$/.test(value) &&
+
+        ![
+
+            "__proto__",
+
+            "constructor",
+
+            "prototype"
+
+        ].includes(value);
+
+    const id = value =>
+
+        validId(value) ? value : "";
+
+    const color = (value, fallback) =>
+
+        typeof value === "string" &&
+
+        /^#[0-9a-f]{6}$/i.test(value)
+
+            ? value.toLowerCase()
+
+            : fallback;
+
+    const coordinate = value =>
+
+        typeof value === "string" &&
+
+        /^-?\d+,-?\d+$/.test(value) &&
+
+        value.split(",").every(part =>
+
+            Number.isSafeInteger(Number(part))
+
+        );
+
+    function fail(message) {
+
+        throw new Error(
+
+            "Cartographic Studio: " + message
+
+        );
+
+    }
+
+    /* =====================================================
+       02 — CONFIGURATION
+       ===================================================== */
+
+    const STUDIO_CONFIG = {
+
+        version: VERSION,
+
+        presets: [
+
+            "realistic",
+
+            "political",
+
+            "parchment",
+
+            "technical",
+
+            "custom"
+
+        ],
+
+        elevationModes: [
+
+            "terraced",
+
+            "blended"
+
+        ],
+
+        seasons: [
+
+            "spring",
+
+            "summer",
+
+            "autumn",
+
+            "winter"
+
+        ],
+
+        contestedPatterns: [
+
+            "stripes",
+
+            "dots",
+
+            "mixed"
+
+        ],
+
+        layers: [
+
+            "terrain",
+
+            "assets",
+
+            "infrastructure",
+
+            "territories",
+
+            "settlements",
+
+            "labels",
+
+            "fog"
+
+        ],
+
+        tools: [
+
+            "pan",
+
+            "select",
+
+            "measure",
+
+            "inspect"
+
+        ],
+
+        export: {
+
+            format: "image/png",
+
+            minimumDimension: 256,
+
+            maximumDimension: 4096,
+
+            defaultWidth: 2400,
+
+            defaultHeight: 1800
+
+        },
+
+        assets: {
+
+            recommendedTextureSize: 512,
+
+            recommendedSpriteSize: 512,
+
+            recommendedHexWidth: 512,
+
+            recommendedHexHeight: 592,
+
+            preferredFormats: [
+
+                "image/png",
+
+                "image/webp"
+
+            ]
+
+        }
+
+    };
+
+    /* =====================================================
+       03 — DEFAULT PRESENTATION SETTINGS
+       ===================================================== */
+
+    function createSettings() {
+
+        return {
+
+            preset: "realistic",
+
+            background: "#172b37",
+
+            blend: true,
+
+            blendStrength: 0.65,
+
+            elevation: true,
+
+            elevationMode: "blended",
+
+            elevationStrength: 0.55,
+
+            tilt: 0.78,
+
+            lighting: true,
+
+            lightAngle: 315,
+
+            lightIntensity: 0.65,
+
+            ambient: 0.45,
+
+            shadows: true,
+
+            shadowStrength: 0.35,
+
+            textures: true,
+
+            textureStrength: 0.4,
+
+            vegetation: true,
+
+            forestDensity: 0.45,
+
+            animatedWater: false,
+
+            season: "summer",
+
+            terrain: true,
+
+            assets: true,
+
+            infrastructure: true,
+
+            territories: true,
+
+            settlements: true,
+
+            labels: true,
+
+            fog: true,
+
+            grid: false,
+
+            territoryOpacity: 0.25,
+
+            borderWidth: 1.8,
+
+            contestedPattern: "stripes",
+
+            labelScale: 1,
+
+            labelMinZoom: 0.35,
+
+            curvedLabels: false,
+
+            compass: true,
+
+            legend: false,
+
+            scaleBar: true,
+
+            decorativeBorder: false,
+
+            minimap: true,
+
+            civilizationId: "",
+
+            comparisonId: "",
+
+            comparisonTerritory: "",
+
+            playbackSpeed: 1200,
+
+            favourites: [],
+
+            exportWidth: 2400,
+
+            exportHeight: 1800,
+
+            transparent: false
+
+        };
+
+    }
+
+    /* =====================================================
+       04 — METADATA DEFAULTS
+       ===================================================== */
+
+    function createMetadata() {
+
+        return {
+
+            labels: {},
+
+            territories: {},
+
+            discoveries: {},
+
+            routes: [],
+
+            branches: [],
+
+            variants: {},
+
+            structures: []
+
+        };
+
+    }
+
+    function createRecord() {
+
+        return {
+
+            settings: createSettings(),
+
+            metadata: createMetadata()
+
+        };
+
+    }
+
+    function createStudio() {
+
+        return {
+
+            version: VERSION,
+
+            maps: {}
+
+        };
+
+    }
+
+    /* =====================================================
+       05 — NORMALIZE PRESENTATION SETTINGS
+       ===================================================== */
+
+    function normalizeSettings(value) {
+
+        const source = object(value);
+
+        const defaults = createSettings();
+
+        const result = {
+
+            ...source,
+
+            ...defaults
+
+        };
+
+        Object.keys(defaults).forEach(name => {
+
+            if (typeof defaults[name] === "boolean") {
+
+                result[name] = bool(
+
+                    source[name],
+
+                    defaults[name]
+
+                );
+
+            }
+
+        });
+
+        result.preset = choice(
+
+            source.preset,
+
+            STUDIO_CONFIG.presets,
+
+            defaults.preset
+
+        );
+
+        result.background = color(
+
+            source.background,
+
+            defaults.background
+
+        );
+
+        result.elevationMode = choice(
+
+            source.elevationMode,
+
+            STUDIO_CONFIG.elevationModes,
+
+            defaults.elevationMode
+
+        );
+
+        result.season = choice(
+
+            source.season,
+
+            STUDIO_CONFIG.seasons,
+
+            defaults.season
+
+        );
+
+        result.contestedPattern = choice(
+
+            source.contestedPattern,
+
+            STUDIO_CONFIG.contestedPatterns,
+
+            defaults.contestedPattern
+
+        );
+
+        const ranges = {
+
+            blendStrength: [0.1, 1.5],
+
+            elevationStrength: [0.05, 1.5],
+
+            tilt: [0.4, 1],
+
+            lightAngle: [0, 360],
+
+            lightIntensity: [0, 1.5],
+
+            ambient: [0, 1],
+
+            shadowStrength: [0, 1],
+
+            textureStrength: [0, 1],
+
+            forestDensity: [0, 1],
+
+            territoryOpacity: [0, 1],
+
+            borderWidth: [0.2, 5],
+
+            labelScale: [0.25, 3],
+
+            labelMinZoom: [0.05, 2]
+
+        };
+
+        Object.entries(ranges).forEach(
+
+            ([name, [min, max]]) => {
+
+                result[name] = clamp(
+
+                    source[name],
+
+                    min,
+
+                    max,
+
+                    defaults[name]
+
+                );
+
+            }
+
+        );
+
+        result.civilizationId = id(
+
+            source.civilizationId
+
+        );
+
+        result.comparisonId = id(
+
+            source.comparisonId
+
+        );
+
+        result.comparisonTerritory = id(
+
+            source.comparisonTerritory
+
+        );
+
+        result.playbackSpeed = integer(
+
+            source.playbackSpeed,
+
+            300,
+
+            4000,
+
+            defaults.playbackSpeed
+
+        );
+
+        result.exportWidth = integer(
+
+            source.exportWidth,
+
+            256,
+
+            4096,
+
+            defaults.exportWidth
+
+        );
+
+        result.exportHeight = integer(
+
+            source.exportHeight,
+
+            256,
+
+            4096,
+
+            defaults.exportHeight
+
+        );
+
+        result.favourites = [...new Set(
+
+            array(source.favourites).filter(value =>
+
+                STUDIO_CONFIG.tools.includes(value)
+
+            )
+
+        )];
+
+        return result;
+
+    }
+
+    /* =====================================================
+       06 — SAFE METADATA DICTIONARIES
+       ===================================================== */
+
+    function normalizeDictionary(value, normalizer) {
+
+        const result = {};
+
+        Object.entries(object(value)).forEach(
+
+            ([key, entry]) => {
+
+                if (!validId(key)) return;
+
+                result[key] = normalizer(
+
+                    entry,
+
+                    key
+
+                );
+
+            }
+
+        );
+
+        return result;
+
+    }
+
+    /* =====================================================
+       07 — ADVANCED LABEL METADATA
+       ===================================================== */
+
+    function normalizeLabel(value) {
+
+        const source = object(value);
+
+        const minZoom = clamp(
+
+            source.minZoom,
+
+            0.01,
+
+            100,
+
+            0.35
+
+        );
+
+        const result = {
+
+            ...source,
+
+            radius: clamp(
+
+                source.radius,
+
+                5,
+
+                10000,
+
+                65
+
+            ),
+
+            spread: clamp(
+
+                source.spread,
+
+                0.05,
+
+                Math.PI * 2,
+
+                1.2
+
+            ),
+
+            pathId: id(source.pathId),
+
+            offset: number(source.offset, 0),
+
+            letterSpacing: clamp(
+
+                source.letterSpacing,
+
+                -10,
+
+                100,
+
+                0
+
+            ),
+
+            priority: integer(
+
+                source.priority,
+
+                0,
+
+                100,
+
+                50
+
+            )
+
+        };
+
+        if (source.minZoom !== undefined) {
+
+            result.minZoom = minZoom;
+
+        }
+
+        if (source.maxZoom !== undefined) {
+
+            result.maxZoom = clamp(
+
+                source.maxZoom,
+
+                minZoom,
+
+                100,
+
+                100
+
+            );
+
+        }
+
+        if (typeof source.curved === "boolean") {
+
+            result.curved = source.curved;
+
+        } else {
+
+            delete result.curved;
+
+        }
+
+        return result;
+
+    }
+
+    /* =====================================================
+       08 — TERRITORIAL METADATA
+       ===================================================== */
+
+    function normalizeTerritory(value) {
+
+        const source = object(value);
+
+        return {
+
+            ...source,
+
+            influence: clamp(
+
+                source.influence,
+
+                0,
+
+                1,
+
+                1
+
+            ),
+
+            borderStyle: choice(
+
+                source.borderStyle,
+
+                [
+
+                    "solid",
+
+                    "dashed",
+
+                    "dotted",
+
+                    "double"
+
+                ],
+
+                "solid"
+
+            ),
+
+            occupation: bool(
+
+                source.occupation,
+
+                false
+
+            ),
+
+            occupiedBy: id(
+
+                source.occupiedBy
+
+            ),
+
+            dependencyOf: id(
+
+                source.dependencyOf
+
+            ),
+
+            contestedPattern: choice(
+
+                source.contestedPattern,
+
+                STUDIO_CONFIG.contestedPatterns,
+
+                "stripes"
+
+            ),
+
+            notes: string(source.notes)
+
+        };
+
+    }
+
+    /* =====================================================
+       09 — DISCOVERY DATES
+       ===================================================== */
+
+    function normalizeDiscoveries(value) {
+
+        return normalizeDictionary(
+
+            value,
+
+            records => {
+
+                const result = {};
+
+                Object.entries(object(records))
+
+                    .forEach(([key, date]) => {
+
+                        if (!coordinate(key)) return;
+
+                        const ordinal = number(
+
+                            date,
+
+                            NaN
+
+                        );
+
+                        if (
+
+                            !Number.isFinite(ordinal)
+
+                        ) return;
+
+                        result[key] = ordinal;
+
+                    });
+
+                return result;
+
+            }
+
+        );
+
+    }
+
+    /* =====================================================
+       10 — TERRAIN VARIANT CONFIGURATION
+       ===================================================== */
+
+    function normalizeVariant(value) {
+
+        const source = object(value);
+
+        return {
+
+            ...source,
+
+            weight: clamp(
+
+                source.weight,
+
+                0,
+
+                100,
+
+                1
+
+            ),
+
+            scale: clamp(
+
+                source.scale,
+
+                0.25,
+
+                4,
+
+                1
+
+            ),
+
+            randomRotation: bool(
+
+                source.randomRotation,
+
+                false
+
+            ),
+
+            randomScale: bool(
+
+                source.randomScale,
+
+                false
+
+            ),
+
+            minimumScale: clamp(
+
+                source.minimumScale,
+
+                0.25,
+
+                4,
+
+                0.8
+
+            ),
+
+            maximumScale: clamp(
+
+                source.maximumScale,
+
+                0.25,
+
+                4,
+
+                1.2
+
+            ),
+
+            vegetationDensity: clamp(
+
+                source.vegetationDensity,
+
+                0,
+
+                1,
+
+                0.45
+
+            )
+
+        };
+
+    }
+
+    /* =====================================================
+       11 — COORDINATE LISTS
+       ===================================================== */
+
+    function normalizePoints(value) {
+
+        return array(value)
+
+            .filter(point =>
+
+                point &&
+
+                Number.isSafeInteger(Number(point.q)) &&
+
+                Number.isSafeInteger(Number(point.r))
+
+            )
+
+            .map(point => ({
+
+                ...point,
+
+                q: Number(point.q),
+
+                r: Number(point.r)
+
+            }));
+
+    }
+
+    /* =====================================================
+       12 — EXPLORATION ROUTE RECORDS
+
+       Reserved for future route editing.
+       ===================================================== */
+
+    function normalizeRoute(value) {
+
+        const source = object(value);
+
+        return {
+
+            ...source,
+
+            id: id(source.id),
+
+            name: string(
+
+                source.name,
+
+                "Exploration route"
+
+            ),
+
+            civilizationId: id(
+
+                source.civilizationId
+
+            ),
+
+            snapshotId: id(
+
+                source.snapshotId
+
+            ),
+
+            startDate: number(
+
+                source.startDate,
+
+                0
+
+            ),
+
+            endDate: number(
+
+                source.endDate,
+
+                0
+
+            ),
+
+            color: color(
+
+                source.color,
+
+                "#e6bd8b"
+
+            ),
+
+            points: normalizePoints(
+
+                source.points
+
+            ),
+
+            notes: string(source.notes)
+
+        };
+
+    }
+
+    /* =====================================================
+       13 — ALTERNATIVE TIMELINE RECORDS
+
+       Reserved for future branching history.
+       ===================================================== */
+
+    function normalizeBranch(value) {
+
+        const source = object(value);
+
+        return {
+
+            ...source,
+
+            id: id(source.id),
+
+            name: string(
+
+                source.name,
+
+                "Alternative timeline"
+
+            ),
+
+            parentBranchId: id(
+
+                source.parentBranchId
+
+            ),
+
+            originSnapshotId: id(
+
+                source.originSnapshotId
+
+            ),
+
+            snapshotIds: [...new Set(
+
+                array(source.snapshotIds)
+
+                    .filter(validId)
+
+            )],
+
+            description: string(
+
+                source.description
+
+            )
+
+        };
+
+    }
+
+    /* =====================================================
+       14 — MULTI-HEXAGON STRUCTURES
+       ===================================================== */
+
+    function normalizeStructure(value) {
+
+        const source = object(value);
+
+        return {
+
+            ...source,
+
+            id: id(source.id),
+
+            name: string(
+
+                source.name,
+
+                "Structure"
+
+            ),
+
+            assetId: id(source.assetId),
+
+            snapshotId: id(
+
+                source.snapshotId
+
+            ),
+
+            articleId: id(source.articleId),
+
+            q: integer(
+
+                source.q,
+
+                -1000000,
+
+                1000000,
+
+                0
+
+            ),
+
+            r: integer(
+
+                source.r,
+
+                -1000000,
+
+                1000000,
+
+                0
+
+            ),
+
+            scale: clamp(
+
+                source.scale,
+
+                0.05,
+
+                100,
+
+                1
+
+            ),
+
+            rotation: number(
+
+                source.rotation,
+
+                0
+
+            ) % 360,
+
+            opacity: clamp(
+
+                source.opacity,
+
+                0,
+
+                1,
+
+                1
+
+            ),
+
+            anchor: choice(
+
+                source.anchor,
+
+                ["center", "bottom"],
+
+                "bottom"
+
+            ),
+
+            offsetX: number(
+
+                source.offsetX,
+
+                0
+
+            ),
+
+            offsetY: number(
+
+                source.offsetY,
+
+                0
+
+            ),
+
+            footprint: normalizePoints(
+
+                source.footprint
+
+            ),
+
+            notes: string(source.notes)
+
+        };
+
+    }
+
+    /* =====================================================
+       15 — NORMALIZE ALL METADATA
+       ===================================================== */
+
+    function normalizeMetadata(value) {
+
+        const source = object(value);
+
+        return {
+
+            ...source,
+
+            labels: normalizeDictionary(
+
+                source.labels,
+
+                normalizeLabel
+
+            ),
+
+            territories: normalizeDictionary(
+
+                source.territories,
+
+                normalizeTerritory
+
+            ),
+
+            discoveries: normalizeDiscoveries(
+
+                source.discoveries
+
+            ),
+
+            variants: normalizeDictionary(
+
+                source.variants,
+
+                normalizeVariant
+
+            ),
+
+            routes: array(source.routes)
+
+                .map(normalizeRoute)
+
+                .filter(item => validId(item.id)),
+
+            branches: array(source.branches)
+
+                .map(normalizeBranch)
+
+                .filter(item => validId(item.id)),
+
+            structures: array(source.structures)
+
+                .map(normalizeStructure)
+
+                .filter(item => validId(item.id))
+
+        };
+
+    }
+
+    /* =====================================================
+       16 — NORMALIZE MAP STUDIO RECORD
+       ===================================================== */
+
+    function normalizeRecord(value) {
+
+        const source = object(value);
+
+        return {
+
+            ...source,
+
+            settings: normalizeSettings(
+
+                source.settings
+
+            ),
+
+            metadata: normalizeMetadata(
+
+                source.metadata
+
+            )
+
+        };
+
+    }
+
+    /* =====================================================
+       17 — NORMALIZE STUDIO MODULE
+       ===================================================== */
+
+    function normalizeStudio(value) {
+
+        if (
+
+            value &&
+
+            number(value.version, 1) > VERSION
+
+        ) {
+
+            fail(
+
+                "This backup contains a newer Studio format."
+
+            );
+
+        }
+
+        const source = object(value);
+
+        return {
+
+            ...source,
+
+            version: VERSION,
+
+            maps: normalizeDictionary(
+
+                source.maps,
+
+                normalizeRecord
+
+            )
+
+        };
+
+    }
+
+    /* =====================================================
+       18 — VALIDATION
+       ===================================================== */
+
+    function validateUnique(items, name) {
+
+        const seen = new Set();
+
+        items.forEach(item => {
+
+            if (!validId(item.id)) {
+
+                fail(name + " contains an invalid ID.");
+
+            }
+
+            if (seen.has(item.id)) {
+
+                fail(name + " contains duplicate IDs.");
+
+            }
+
+            seen.add(item.id);
+
+        });
+
+    }
+
+    function validateSettings(settings) {
+
+        if (
+
+            !settings ||
+
+            typeof settings !== "object"
+
+        ) {
+
+            fail("Invalid presentation settings.");
+
+        }
+
+        if (
+
+            !STUDIO_CONFIG.presets.includes(
+
+                settings.preset
+
+            )
+
+        ) {
+
+            fail("Unknown presentation preset.");
+
+        }
+
+        if (
+
+            !STUDIO_CONFIG.elevationModes.includes(
+
+                settings.elevationMode
+
+            )
+
+        ) {
+
+            fail("Unknown elevation mode.");
+
+        }
+
+        if (
+
+            !STUDIO_CONFIG.seasons.includes(
+
+                settings.season
+
+            )
+
+        ) {
+
+            fail("Unknown season.");
+
+        }
+
+        [
+
+            settings.exportWidth,
+
+            settings.exportHeight
+
+        ].forEach(dimension => {
+
+            if (
+
+                !Number.isInteger(dimension) ||
+
+                dimension < 256 ||
+
+                dimension > 4096
+
+            ) {
+
+                fail("Invalid export dimensions.");
+
+            }
+
+        });
+
+        if (
+
+            !Number.isFinite(settings.tilt) ||
+
+            settings.tilt <= 0
+
+        ) {
+
+            fail("Invalid perspective value.");
+
+        }
+
+    }
+
+    function validateMetadata(metadata) {
+
+        if (
+
+            !metadata ||
+
+            typeof metadata !== "object"
+
+        ) {
+
+            fail("Invalid geographical metadata.");
+
+        }
+
+        validateUnique(
+
+            metadata.routes,
+
+            "Exploration routes"
+
+        );
+
+        validateUnique(
+
+            metadata.branches,
+
+            "Alternative timelines"
+
+        );
+
+        validateUnique(
+
+            metadata.structures,
+
+            "Structures"
+
+        );
+
+        Object.values(metadata.discoveries)
+
+            .forEach(records => {
+
+                Object.entries(records)
+
+                    .forEach(([key, date]) => {
+
+                        if (!coordinate(key)) {
+
+                            fail(
+
+                                "Invalid discovery coordinate."
+
+                            );
+
+                        }
+
+                        if (!Number.isFinite(date)) {
+
+                            fail(
+
+                                "Invalid discovery date."
+
+                            );
+
+                        }
+
+                    });
+
+            });
+
+        Object.values(metadata.variants)
+
+            .forEach(variant => {
+
+                if (
+
+                    !Number.isFinite(variant.weight) ||
+
+                    variant.weight < 0
+
+                ) {
+
+                    fail("Invalid terrain variant weight.");
+
+                }
+
+                if (
+
+                    variant.maximumScale <
+
+                    variant.minimumScale
+
+                ) {
+
+                    fail("Invalid variant scale range.");
+
+                }
+
+            });
+
+    }
+
+    function validateStudio(value) {
+
+        if (
+
+            !value ||
+
+            value.version !== VERSION
+
+        ) {
+
+            fail("Invalid Studio data version.");
+
+        }
+
+        Object.entries(value.maps).forEach(
+
+            ([mapId, record]) => {
+
+                if (!validId(mapId)) {
+
+                    fail("Invalid map identifier.");
+
+                }
+
+                validateSettings(
+
+                    record.settings
+
+                );
+
+                validateMetadata(
+
+                    record.metadata
+
+                );
+
+            }
+
+        );
+
+        return true;
+
+    }
+
+    /* =====================================================
+       19 — EXISTING ATLAS INTEGRATION
+       ===================================================== */
+
+    function integrateAtlas(database) {
+
+        const atlas = database.modules?.atlas;
+
+        const studio = database.modules?.[MODULE];
+
+        if (!atlas || !studio) return;
+
+        const maps = array(atlas.maps);
+
+        maps.forEach(map => {
+
+            const record = studio.maps[map.id];
+
+            if (!record) return;
+
+            const settings = record.settings;
+
+            const snapshots = array(map.snapshots);
+
+            const territories = array(map.territories);
+
+            const civilizations = array(map.civilizations);
+
+            if (
+
+                settings.comparisonId &&
+
+                !snapshots.some(item =>
+
+                    item.id === settings.comparisonId
+
+                )
+
+            ) {
+
+                settings.comparisonId = "";
+
+            }
+
+            if (
+
+                settings.comparisonTerritory &&
+
+                !territories.some(item =>
+
+                    item.id === settings.comparisonTerritory
+
+                )
+
+            ) {
+
+                settings.comparisonTerritory = "";
+
+            }
+
+            if (
+
+                settings.civilizationId &&
+
+                !civilizations.some(item =>
+
+                    item.id === settings.civilizationId
+
+                )
+
+            ) {
+
+                settings.civilizationId = "";
+
+            }
+
+        });
+
+        /*
+           Do not automatically delete orphaned Studio
+           records or historical metadata.
+
+           This preserves settings when maps are
+           temporarily removed or restored from backups.
+        */
+
+    }
+
+    /* =====================================================
+       20 — GEOGRAPHICAL CALCULATIONS
+
+       Scale represents the distance between the
+       centres of two adjacent hexagons.
+       ===================================================== */
+
+    const DIRECTIONS = [
+
+        [1, 0],
+
+        [0, 1],
+
+        [-1, 1],
+
+        [-1, 0],
+
+        [0, -1],
+
+        [1, -1]
+
+    ];
+
+    function hexArea(scale = 1) {
+
+        const distance = Math.max(
+
+            0,
+
+            number(scale, 1)
+
+        );
+
+        return Math.sqrt(3) / 2 *
+
+            distance ** 2;
+
+    }
+
+    function hexSideLength(scale = 1) {
+
+        return Math.max(
+
+            0,
+
+            number(scale, 1)
+
+        ) / Math.sqrt(3);
+
+    }
+
+    function hexDistance(a, b) {
+
+        const dq = Number(a.q) - Number(b.q);
+
+        const dr = Number(a.r) - Number(b.r);
+
+        return (
+
+            Math.abs(dq) +
+
+            Math.abs(dr) +
+
+            Math.abs(dq + dr)
+
+        ) / 2;
+
+    }
+
+    function straightDistance(a, b, scale = 1) {
+
+        const dq = Number(a.q) - Number(b.q);
+
+        const dr = Number(a.r) - Number(b.r);
+
+        return Math.sqrt(
+
+            dq * dq +
+
+            dq * dr +
+
+            dr * dr
+
+        ) * number(scale, 1);
+
+    }
+
+    function regionStatistics(keys, scale = 1) {
+
+        const selected = new Set(
+
+            Array.from(keys || [])
+
+                .filter(coordinate)
+
+        );
+
+        let borderEdges = 0;
+
+        selected.forEach(key => {
+
+            const [q, r] = key
+
+                .split(",")
+
+                .map(Number);
+
+            DIRECTIONS.forEach(([dq, dr]) => {
+
+                const neighbor =
+
+                    `${q + dq},${r + dr}`;
+
+                if (!selected.has(neighbor)) {
+
+                    borderEdges++;
+
+                }
+
+            });
+
+        });
+
+        return {
+
+            tileCount: selected.size,
+
+            area:
+
+                selected.size *
+
+                hexArea(scale),
+
+            borderEdges,
+
+            perimeter:
+
+                borderEdges *
+
+                hexSideLength(scale)
+
+        };
+
+    }
+
+    /* =====================================================
+       21 — HISTORICAL COMPARISON
+       ===================================================== */
+
+    function compareSnapshots(
+
+        before,
+
+        after,
+
+        territoryId = ""
+
+    ) {
+
+        const first = object(
+
+            before?.content?.tiles
+
+        );
+
+        const second = object(
+
+            after?.content?.tiles
+
+        );
+
+        const keys = new Set([
+
+            ...Object.keys(first),
+
+            ...Object.keys(second)
+
+        ]);
+
+        const result = {
+
+            gained: [],
+
+            lost: [],
+
+            changed: [],
+
+            unchanged: []
+
+        };
+
+        keys.forEach(key => {
+
+            const a = first[key];
+
+            const b = second[key];
+
+            if (territoryId) {
+
+                const had = array(a?.claims)
+
+                    .includes(territoryId);
+
+                const has = array(b?.claims)
+
+                    .includes(territoryId);
+
+                if (!had && has) {
+
+                    result.gained.push(key);
+
+                } else if (had && !has) {
+
+                    result.lost.push(key);
+
+                } else if (had && has) {
+
+                    result.unchanged.push(key);
+
+                }
+
+                return;
+
+            }
+
+            if (!a && b) {
+
+                result.gained.push(key);
+
+                return;
+
+            }
+
+            if (a && !b) {
+
+                result.lost.push(key);
+
+                return;
+
+            }
+
+            const claimsA = array(a.claims)
+
+                .slice()
+
+                .sort()
+
+                .join("|");
+
+            const claimsB = array(b.claims)
+
+                .slice()
+
+                .sort()
+
+                .join("|");
+
+            if (
+
+                a.terrainId !== b.terrainId ||
+
+                a.elevation !== b.elevation ||
+
+                claimsA !== claimsB
+
+            ) {
+
+                result.changed.push(key);
+
+            } else {
+
+                result.unchanged.push(key);
+
+            }
+
+        });
+
+        return result;
+
+    }
+
+    /* =====================================================
+       22 — TERRITORIAL DEVELOPMENT
+       ===================================================== */
+
+    function territorialDevelopment(map, territoryId) {
+
+        const snapshots = array(map.snapshots)
+
+            .slice()
+
+            .sort((a, b) =>
+
+                number(a.date) - number(b.date)
+
+            );
+
+        const area = hexArea(map.scale);
+
+        let previous = null;
+
+        return snapshots.map(snapshot => {
+
+            const tiles = Object.values(
+
+                object(snapshot.content?.tiles)
+
+            );
+
+            const count = tiles.filter(tile =>
+
+                array(tile.claims)
+
+                    .includes(territoryId)
+
+            ).length;
+
+            const comparison = previous
+
+                ? compareSnapshots(
+
+                    previous,
+
+                    snapshot,
+
+                    territoryId
+
+                )
+
+                : null;
+
+            previous = snapshot;
+
+            return {
+
+                snapshotId: snapshot.id,
+
+                name: snapshot.name,
+
+                date: snapshot.date,
+
+                tileCount: count,
+
+                area: count * area,
+
+                gainedArea:
+
+                    (comparison?.gained.length || 0) *
+
+                    area,
+
+                lostArea:
+
+                    (comparison?.lost.length || 0) *
+
+                    area
+
+            };
+
+        });
+
+    }
+
+    /* =====================================================
+       23 — REGISTER DATABASE EXTENSION
+       ===================================================== */
+
+    A.data.registerExtension(
+
+        MODULE,
+
+        {
+
+            create: createStudio
+
+        }
+
+    );
+
+    A.data.registerNormalizer(
+
+        "atlas-studio-v31",
+
+        database => {
+
+            database.modules ||= {};
+
+            database.modules[MODULE] =
+
+                normalizeStudio(
+
+                    database.modules[MODULE]
+
+                );
+
+            integrateAtlas(database);
+
+        }
+
+    );
+
+    A.data.registerValidator(
+
+        "atlas-studio-v31",
+
+        database => {
+
+            validateStudio(
+
+                database.modules[MODULE]
+
+            );
+
+        }
+
+    );
+
+    /* =====================================================
+       24 — BACKUP COMPATIBILITY
+       ===================================================== */
+
+    if (typeof A.data.backupFilename === "function") {
+
+        const previousBackupFilename =
+
+            A.data.backupFilename;
+
+        A.data.backupFilename = function(...args) {
+
+            const filename =
+
+                previousBackupFilename.apply(
+
+                    this,
+
+                    args
+
+                );
+
+            return typeof filename === "string"
+
+                ? filename.replace(
+
+                    /v?3[._-]0(?:[._-]0)?/i,
+
+                    "V3.1"
+
+                )
+
+                : filename;
+
+        };
+
+    }
+
+    /* =====================================================
+       25 — PUBLIC DATA API
+       ===================================================== */
+
+    A.atlasStudioData = {
+
+        version: "3.1.0",
+
+        config: clone(STUDIO_CONFIG),
+
+        create: createStudio,
+
+        createRecord,
+
+        createSettings,
+
+        createMetadata,
+
+        normalize: normalizeStudio,
+
+        normalizeSettings,
+
+        normalizeMetadata,
+
+        normalizeRecord,
+
+        validate: validateStudio,
+
+        hexArea,
+
+        hexSideLength,
+
+        hexDistance,
+
+        straightDistance,
+
+        regionStatistics,
+
+        compareSnapshots,
+
+        territorialDevelopment
+
+    };
+
+})();
+
+/* =========================================================
+   END — AETHER V3.1 CARTOGRAPHIC STUDIO DATA
+   ========================================================= */
