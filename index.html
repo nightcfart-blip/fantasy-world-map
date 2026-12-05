@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -21,6 +20,9 @@
     <meta name="description"
           content="Aether — An interconnected worldbuilding environment.">
 
+    <meta name="application-name"
+          content="Aether">
+
     <title>Aether — Worldbuilding Suite</title>
 
     <link rel="preconnect"
@@ -34,7 +36,7 @@
           rel="stylesheet">
 
     <link rel="stylesheet"
-          href="./style.css?v=2.7.0">
+          href="./style.css?v=3.0.0">
 
     <script>
 
@@ -77,6 +79,8 @@
 
 <body>
 
+    <!-- APPLICATION -->
+
     <main id="app" aria-label="Aether Worldbuilding">
 
         <div id="aether-menu-root">
@@ -110,24 +114,56 @@
 
     </main>
 
+    <!-- NOTIFICATIONS -->
+
     <div id="notification-root"
          role="status"
          aria-live="polite">
     </div>
 
+    <!-- SHARED DIALOG -->
+
     <dialog id="aether-dialog"
             class="archive-dialog">
     </dialog>
+
+    <!-- ATLAS DIALOG -->
+
+    <dialog id="atlas-dialog"
+            class="archive-dialog atlas-dialog"
+            aria-label="Atlas configuration">
+    </dialog>
+
+    <!-- WORLD BACKUP -->
 
     <input id="backup-input"
            type="file"
            accept=".json,application/json"
            hidden>
 
+    <!-- ARTICLE IMAGES -->
+
     <input id="image-input"
            type="file"
            accept="image/*"
            hidden>
+
+    <!-- ATLAS ASSETS AND TEXTURES -->
+
+    <input id="atlas-asset-input"
+           type="file"
+           accept="image/png,image/jpeg,image/webp,image/gif"
+           multiple
+           hidden>
+
+    <!-- INDIVIDUAL MAP IMPORT -->
+
+    <input id="atlas-import-input"
+           type="file"
+           accept=".json,application/json"
+           hidden>
+
+    <!-- JAVASCRIPT FALLBACK -->
 
     <noscript>
 
@@ -139,9 +175,11 @@
 
     </noscript>
 
-    <script src="./data.js?v=2.7.0" defer></script>
+    <!-- APPLICATION CORE -->
 
-    <script src="./app.js?v=2.7.0" defer></script>
+    <script src="./data.js?v=3.0.0" defer></script>
+
+    <script src="./app.js?v=3.0.0" defer></script>
 
 </body>
 </html>
