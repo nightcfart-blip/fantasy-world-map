@@ -1720,3 +1720,1411 @@
 
    Existing modules are preserved when new modules are added.
    ========================================================= */
+
+
+/* =========================================================
+   AETHER — V2.7
+   WORLDBUILDING DATA EXTENSION
+
+   Append below the existing V2.2 data.js.
+   ========================================================= */
+
+(() => {
+
+    "use strict";
+
+    const A = window.Aether;
+
+    /* =====================================================
+       01 — VERSION CONFIGURATION
+       ===================================================== */
+
+    A.config.version = "2.7";
+
+    A.config.features = {
+        archive: true,
+        composer: true,
+        intelligence: true,
+        collections: true,
+        nexus: true,
+        chronicle: true,
+        codex: true,
+        templates: true
+    };
+
+    /*
+       Retain schema version 2.
+
+       The existing database architecture supports additional
+       modules without requiring a destructive migration.
+    */
+
+    const MODULE = "worldbuilding";
+
+    const object = value =>
+        value !== null &&
+        typeof value === "object" &&
+        !Array.isArray(value);
+
+    const array = value =>
+        Array.isArray(value) ? value : [];
+
+    const string = (value, fallback = "") =>
+        typeof value === "string" ? value : fallback;
+
+    const uid = () => A.data.uid();
+
+    const now = () => A.data.now();
+
+    const clone = value => A.data.clone(value);
+
+    const number = (value, fallback = 0) => {
+
+        if (value === "" || value === null ||
+            value === undefined) return fallback;
+
+        const result = Number(value);
+
+        return Number.isFinite(result)
+            ? result
+            : fallback;
+
+    };
+
+    const clamp = (value, min, max, fallback) =>
+        Math.min(
+            max,
+            Math.max(min, number(value, fallback))
+        );
+
+    const validId = value =>
+        typeof value === "string" &&
+        /^[a-zA-Z0-9_-]+$/.test(value) &&
+        !["__proto__", "constructor", "prototype"]
+            .includes(value);
+
+    const id = value =>
+        validId(value) ? value : uid();
+
+    const date = value =>
+        Number.isFinite(Date.parse(value))
+            ? value
+            : now();
+
+    const unique = values =>
+        [...new Set(values)];
+
+    const strings = values =>
+        unique(
+            array(values)
+                .filter(value => typeof value === "string")
+                .map(value => value.trim())
+                .filter(Boolean)
+        );
+
+    const fail = message => {
+        throw new Error(message);
+    };
+
+    /* =====================================================
+       02 — SUPPORTED DATA TYPES
+       ===================================================== */
+
+    const PROPERTY_TYPES = [
+        "text",
+        "number",
+        "percentage",
+        "measurement",
+        "choice",
+        "boolean",
+        "date",
+        "color",
+        "reference"
+    ];
+
+    const COLLECTION_MODES = [
+        "manual",
+        "dynamic"
+    ];
+
+    const RULE_OPERATORS = [
+        "equals",
+        "contains",
+        "greater",
+        "less",
+        "exists"
+    ];
+
+    const DENSITIES = [
+        "seamless",
+        "compact",
+        "standard",
+        "spacious"
+    ];
+
+    const CERTAINTIES = [
+        "exact",
+        "approximate",
+        "disputed"
+    ];
+
+    const RELATIONSHIP_TYPES = [
+        "Parent of",
+        "Sibling of",
+        "Partner of",
+        "Friend of",
+        "Enemy of",
+        "Member of",
+        "Rules",
+        "Allied with",
+        "Located in",
+        "Descended from",
+        "Created",
+        "Influenced",
+        "Custom"
+    ];
+
+    /* =====================================================
+       03 — DEFAULT WORLD DATA
+       ===================================================== */
+
+    function createWorldbuilding() {
+
+        return {
+
+            version: 1,
+
+            properties: [],
+
+            profiles: {},
+
+            collections: [],
+
+            templates: [],
+
+            relationships: [],
+
+            networks: [],
+
+            calendars: [],
+
+            eras: [],
+
+            events: [],
+
+            preferences: {
+
+                density: "compact"
+
+            }
+
+        };
+
+    }
+
+    function createProfile() {
+
+        return {
+
+            aliases: [],
+
+            tags: [],
+
+            values: {},
+
+            layout: {
+
+                density: "compact",
+
+                margin: 20,
+
+                lineHeight: 1.5,
+
+                paragraph: "",
+
+                gap: ""
+
+            }
+
+        };
+
+    }
+
+    /* =====================================================
+       04 — EDITORIAL LAYOUT
+       ===================================================== */
+
+    function normalizeLayout(input) {
+
+        const layout = object(input)
+            ? input
+            : {};
+
+        return {
+
+            ...layout,
+
+            density: DENSITIES.includes(layout.density)
+                ? layout.density
+                : "compact",
+
+            margin: clamp(
+                layout.margin,
+                0,
+                80,
+                20
+            ),
+
+            lineHeight: clamp(
+                layout.lineHeight,
+                1,
+                3,
+                1.5
+            ),
+
+            paragraph:
+                layout.paragraph === "" ||
+                layout.paragraph === undefined
+
+                    ? ""
+
+                    : clamp(
+                        layout.paragraph,
+                        0,
+                        100,
+                        4
+                    ),
+
+            gap:
+                layout.gap === "" ||
+                layout.gap === undefined
+
+                    ? ""
+
+                    : clamp(
+                        layout.gap,
+                        0,
+                        100,
+                        4
+                    )
+
+        };
+
+    }
+
+    /* =====================================================
+       05 — STRUCTURED PROPERTIES
+       ===================================================== */
+
+    function normalizeProperty(input) {
+
+        if (!object(input)) {
+            fail("Invalid property definition.");
+        }
+
+        return {
+
+            ...input,
+
+            id: id(input.id),
+
+            name: string(input.name).trim(),
+
+            type: PROPERTY_TYPES.includes(input.type)
+                ? input.type
+                : "text",
+
+            unit: string(input.unit).trim(),
+
+            options: strings(input.options)
+
+        };
+
+    }
+
+    function normalizePropertyValues(input) {
+
+        const result = {};
+
+        if (!object(input)) return result;
+
+        for (const [key, value] of Object.entries(input)) {
+
+            if (!validId(key)) continue;
+
+            if (typeof value === "string") {
+
+                result[key] = value;
+
+            } else if (
+                typeof value === "number" &&
+                Number.isFinite(value)
+            ) {
+
+                result[key] = String(value);
+
+            } else if (typeof value === "boolean") {
+
+                result[key] = value ? "yes" : "no";
+
+            }
+
+        }
+
+        return result;
+
+    }
+
+    function normalizeProfile(input) {
+
+        const profile = object(input)
+            ? input
+            : {};
+
+        return {
+
+            ...profile,
+
+            aliases: strings(profile.aliases),
+
+            tags: strings(profile.tags),
+
+            values: normalizePropertyValues(
+                profile.values
+            ),
+
+            layout: normalizeLayout(profile.layout)
+
+        };
+
+    }
+
+    function normalizeProfiles(input) {
+
+        const result = {};
+
+        if (!object(input)) return result;
+
+        for (const [key, value] of Object.entries(input)) {
+
+            if (!validId(key)) continue;
+
+            result[key] = normalizeProfile(value);
+
+        }
+
+        return result;
+
+    }
+
+    /* =====================================================
+       06 — MANUAL & DYNAMIC COLLECTIONS
+       ===================================================== */
+
+    function normalizeRule(input) {
+
+        if (!object(input)) {
+            fail("Invalid collection rule.");
+        }
+
+        return {
+
+            ...input,
+
+            id: id(input.id),
+
+            property: string(input.property, "name"),
+
+            operator: RULE_OPERATORS.includes(
+                input.operator
+            )
+                ? input.operator
+                : "contains",
+
+            value: String(input.value ?? "")
+
+        };
+
+    }
+
+    function normalizeCollection(input) {
+
+        if (!object(input)) {
+            fail("Invalid collection.");
+        }
+
+        return {
+
+            ...input,
+
+            id: id(input.id),
+
+            name: string(input.name).trim(),
+
+            description: string(input.description),
+
+            mode: COLLECTION_MODES.includes(input.mode)
+                ? input.mode
+                : "manual",
+
+            members: unique(
+                array(input.members).filter(validId)
+            ),
+
+            rules: array(input.rules)
+                .map(normalizeRule)
+
+        };
+
+    }
+
+    /* =====================================================
+       07 — ARTICLE TEMPLATES
+       ===================================================== */
+
+    function normalizeTemplateBlock(input) {
+
+        if (!object(input)) {
+            fail("Invalid template block.");
+        }
+
+        return {
+
+            ...input,
+
+            id: id(input.id),
+
+            type: string(input.type, "text"),
+
+            text: string(input.text),
+
+            label: string(input.label),
+
+            rich: object(input.rich)
+                ? clone(input.rich)
+                : {},
+
+            style: object(input.style)
+                ? clone(input.style)
+                : {},
+
+            images: array(input.images),
+
+            references: array(input.references)
+
+        };
+
+    }
+
+    function normalizeTemplate(input) {
+
+        if (!object(input)) {
+            fail("Invalid article template.");
+        }
+
+        return {
+
+            ...input,
+
+            id: id(input.id),
+
+            name: string(input.name).trim(),
+
+            blocks: array(input.blocks)
+                .map(normalizeTemplateBlock),
+
+            appearance: {
+
+                ...A.data.defaultAppearance(),
+
+                ...(object(input.appearance)
+                    ? input.appearance
+                    : {})
+
+            },
+
+            createdAt: date(input.createdAt)
+
+        };
+
+    }
+
+    /* =====================================================
+       08 — RELATIONSHIP DATA
+       ===================================================== */
+
+    function normalizeRelationship(input) {
+
+        if (!object(input)) {
+            fail("Invalid relationship.");
+        }
+
+        return {
+
+            ...input,
+
+            id: id(input.id),
+
+            source: string(input.source),
+
+            target: string(input.target),
+
+            type: string(input.type, "Custom"),
+
+            custom: string(input.custom),
+
+            start: string(input.start),
+
+            end: string(input.end),
+
+            description: string(input.description)
+
+        };
+
+    }
+
+    function normalizeNetworkNode(input) {
+
+        if (!object(input)) {
+            fail("Invalid relationship map node.");
+        }
+
+        return {
+
+            ...input,
+
+            articleId: string(input.articleId),
+
+            x: clamp(
+                input.x,
+                80,
+                100000,
+                110
+            ),
+
+            y: clamp(
+                input.y,
+                30,
+                100000,
+                70
+            )
+
+        };
+
+    }
+
+    function normalizeNetwork(input) {
+
+        if (!object(input)) {
+            fail("Invalid relationship map.");
+        }
+
+        return {
+
+            ...input,
+
+            id: id(input.id),
+
+            name: string(input.name).trim(),
+
+            nodes: array(input.nodes)
+                .map(normalizeNetworkNode)
+
+        };
+
+    }
+
+    /* =====================================================
+       09 — CUSTOM CALENDARS
+       ===================================================== */
+
+    function normalizeMonth(input) {
+
+        if (!object(input)) {
+            fail("Invalid calendar month.");
+        }
+
+        return {
+
+            ...input,
+
+            name: string(input.name).trim(),
+
+            days: Number(input.days)
+
+        };
+
+    }
+
+    function normalizeCalendar(input) {
+
+        if (!object(input)) {
+            fail("Invalid calendar.");
+        }
+
+        return {
+
+            ...input,
+
+            id: id(input.id),
+
+            name: string(input.name).trim(),
+
+            designation: string(
+                input.designation,
+                "AE"
+            ),
+
+            months: array(input.months)
+                .map(normalizeMonth)
+
+        };
+
+    }
+
+    function normalizeWorldDate(input) {
+
+        if (!object(input)) {
+            fail("Invalid historical date.");
+        }
+
+        return {
+
+            year: Number(input.year),
+
+            month: Number(input.month),
+
+            day: Number(input.day)
+
+        };
+
+    }
+
+    function normalizeEra(input) {
+
+        if (!object(input)) {
+            fail("Invalid historical era.");
+        }
+
+        return {
+
+            ...input,
+
+            id: id(input.id),
+
+            calendarId: string(input.calendarId),
+
+            name: string(input.name).trim(),
+
+            start: Number(input.start),
+
+            end: Number(input.end),
+
+            description: string(input.description)
+
+        };
+
+    }
+
+    function normalizeEvent(input) {
+
+        if (!object(input)) {
+            fail("Invalid historical event.");
+        }
+
+        return {
+
+            ...input,
+
+            id: id(input.id),
+
+            calendarId: string(input.calendarId),
+
+            name: string(input.name).trim(),
+
+            group: string(
+                input.group,
+                "General"
+            ) || "General",
+
+            certainty: CERTAINTIES.includes(
+                input.certainty
+            )
+                ? input.certainty
+                : "exact",
+
+            start: normalizeWorldDate(input.start),
+
+            end: input.end
+                ? normalizeWorldDate(input.end)
+                : null,
+
+            articleId: string(input.articleId),
+
+            description: string(input.description)
+
+        };
+
+    }
+
+    /* =====================================================
+       10 — MODULE NORMALIZATION
+       ===================================================== */
+
+    function normalizeWorldbuilding(input) {
+
+        if (input === undefined) {
+            return createWorldbuilding();
+        }
+
+        if (!object(input)) {
+            fail("Invalid worldbuilding module.");
+        }
+
+        if (Number(input.version || 1) > 1) {
+
+            fail(
+                "This worldbuilding module requires " +
+                "a newer version of Aether."
+            );
+
+        }
+
+        const preferences = object(input.preferences)
+            ? input.preferences
+            : {};
+
+        return {
+
+            ...input,
+
+            version: 1,
+
+            properties: array(input.properties)
+                .map(normalizeProperty),
+
+            profiles: normalizeProfiles(
+                input.profiles
+            ),
+
+            collections: array(input.collections)
+                .map(normalizeCollection),
+
+            templates: array(input.templates)
+                .map(normalizeTemplate),
+
+            relationships: array(input.relationships)
+                .map(normalizeRelationship),
+
+            networks: array(input.networks)
+                .map(normalizeNetwork),
+
+            calendars: array(input.calendars)
+                .map(normalizeCalendar),
+
+            eras: array(input.eras)
+                .map(normalizeEra),
+
+            events: array(input.events)
+                .map(normalizeEvent),
+
+            preferences: {
+
+                ...preferences,
+
+                density: DENSITIES.includes(
+                    preferences.density
+                )
+                    ? preferences.density
+                    : "compact"
+
+            }
+
+        };
+
+    }
+
+    /* =====================================================
+       11 — DATA VALIDATION
+       ===================================================== */
+
+    function validateName(value, label) {
+
+        if (
+            typeof value !== "string" ||
+            !value.trim() ||
+            value.length > 250
+        ) {
+
+            fail("Invalid " + label + " name.");
+
+        }
+
+    }
+
+    function validateEntries(entries, label) {
+
+        const ids = new Set();
+
+        for (const entry of entries) {
+
+            if (!validId(entry.id)) {
+                fail("Invalid " + label + " ID.");
+            }
+
+            if (ids.has(entry.id)) {
+                fail("Duplicate " + label + " ID.");
+            }
+
+            ids.add(entry.id);
+
+        }
+
+    }
+
+    function calendarYearLength(calendar) {
+
+        return calendar.months.reduce(
+            (sum, month) => sum + month.days,
+            0
+        );
+
+    }
+
+    function calendarDateNumber(calendar, value) {
+
+        if (
+            !Number.isSafeInteger(value.year) ||
+            !Number.isInteger(value.month) ||
+            !Number.isInteger(value.day)
+        ) {
+
+            fail("Invalid date in " + calendar.name + ".");
+
+        }
+
+        const month =
+            calendar.months[value.month - 1];
+
+        if (
+            !month ||
+            value.day < 1 ||
+            value.day > month.days
+        ) {
+
+            fail(
+                "A historical date is outside " +
+                "the limits of its calendar."
+            );
+
+        }
+
+        const result =
+
+            value.year * calendarYearLength(calendar) +
+
+            calendar.months
+                .slice(0, value.month - 1)
+                .reduce(
+                    (sum, month) => sum + month.days,
+                    0
+                ) +
+
+            value.day - 1;
+
+        if (!Number.isSafeInteger(result)) {
+
+            fail("Historical date is too large.");
+
+        }
+
+        return result;
+
+    }
+
+    function validateParentRelationships(relationships) {
+
+        const parents = new Map();
+
+        relationships
+            .filter(r => r.type === "Parent of")
+            .forEach(r => {
+
+                if (!parents.has(r.target)) {
+
+                    parents.set(r.target, []);
+
+                }
+
+                parents.get(r.target).push(r.source);
+
+            });
+
+        const completed = new Set();
+        const active = new Set();
+
+        function visit(articleId) {
+
+            if (active.has(articleId)) {
+
+                fail(
+                    "Circular family relationship detected. " +
+                    "An ancestor cannot be their own descendant."
+                );
+
+            }
+
+            if (completed.has(articleId)) return;
+
+            active.add(articleId);
+
+            for (const parent of parents.get(articleId) || []) {
+
+                visit(parent);
+
+            }
+
+            active.delete(articleId);
+            completed.add(articleId);
+
+        }
+
+        for (const articleId of parents.keys()) {
+
+            visit(articleId);
+
+        }
+
+    }
+
+    function validateWorldbuilding(data) {
+
+        const groups = [
+
+            ["properties", "property"],
+
+            ["collections", "collection"],
+
+            ["templates", "template"],
+
+            ["relationships", "relationship"],
+
+            ["networks", "network"],
+
+            ["calendars", "calendar"],
+
+            ["eras", "era"],
+
+            ["events", "event"]
+
+        ];
+
+        for (const [key, label] of groups) {
+
+            validateEntries(data[key], label);
+
+        }
+
+        for (const property of data.properties) {
+
+            validateName(property.name, "property");
+
+        }
+
+        for (const collection of data.collections) {
+
+            validateName(collection.name, "collection");
+
+            validateEntries(
+                collection.rules,
+                "collection rule"
+            );
+
+        }
+
+        for (const template of data.templates) {
+
+            validateName(template.name, "template");
+
+            validateEntries(
+                template.blocks,
+                "template block"
+            );
+
+            for (const block of template.blocks) {
+
+                if (!block.type.trim()) {
+
+                    fail("Invalid template block type.");
+
+                }
+
+                for (const value of Object.values(block.rich)) {
+
+                    if (typeof value !== "string") {
+
+                        fail("Invalid template rich text.");
+
+                    }
+
+                }
+
+            }
+
+        }
+
+        for (const relationship of data.relationships) {
+
+            if (
+                !validId(relationship.source) ||
+                !validId(relationship.target)
+            ) {
+
+                fail("Invalid relationship article reference.");
+
+            }
+
+            if (
+                relationship.source === relationship.target
+            ) {
+
+                fail(
+                    "An article cannot have a relationship " +
+                    "with itself."
+                );
+
+            }
+
+            if (
+                relationship.type === "Custom" &&
+                !relationship.custom.trim()
+            ) {
+
+                fail("Custom relationships require a name.");
+
+            }
+
+        }
+
+        validateParentRelationships(data.relationships);
+
+        for (const network of data.networks) {
+
+            validateName(network.name, "network");
+
+            const nodes = new Set();
+
+            for (const node of network.nodes) {
+
+                if (!validId(node.articleId)) {
+
+                    fail("Invalid network article reference.");
+
+                }
+
+                if (nodes.has(node.articleId)) {
+
+                    fail("Duplicate article in relationship map.");
+
+                }
+
+                nodes.add(node.articleId);
+
+            }
+
+        }
+
+        const calendars = new Map();
+
+        for (const calendar of data.calendars) {
+
+            validateName(calendar.name, "calendar");
+
+            if (!calendar.months.length) {
+
+                fail("Calendars require at least one month.");
+
+            }
+
+            for (const month of calendar.months) {
+
+                validateName(month.name, "month");
+
+                if (
+                    !Number.isInteger(month.days) ||
+                    month.days < 1 ||
+                    month.days > 100000
+                ) {
+
+                    fail("Invalid number of days in a month.");
+
+                }
+
+            }
+
+            calendars.set(calendar.id, calendar);
+
+        }
+
+        for (const era of data.eras) {
+
+            validateName(era.name, "era");
+
+            if (!calendars.has(era.calendarId)) {
+
+                fail("A historical era has no calendar.");
+
+            }
+
+            if (
+                !Number.isSafeInteger(era.start) ||
+                !Number.isSafeInteger(era.end) ||
+                era.end < era.start
+            ) {
+
+                fail("Invalid historical era range.");
+
+            }
+
+        }
+
+        for (const event of data.events) {
+
+            validateName(event.name, "event");
+
+            const calendar = calendars.get(
+                event.calendarId
+            );
+
+            if (!calendar) {
+
+                fail("A historical event has no calendar.");
+
+            }
+
+            const start = calendarDateNumber(
+                calendar,
+                event.start
+            );
+
+            if (event.end) {
+
+                const end = calendarDateNumber(
+                    calendar,
+                    event.end
+                );
+
+                if (end < start) {
+
+                    fail(
+                        "A historical event ends before " +
+                        "it begins."
+                    );
+
+                }
+
+            }
+
+        }
+
+        return true;
+
+    }
+
+    /* =====================================================
+       12 — ARCHIVE INTEGRATION
+
+       Retain historical references when an article is deleted.
+
+       This prevents historical records and relationships
+       from disappearing automatically.
+       ===================================================== */
+
+    function integrateArchive(database) {
+
+        const data = database.modules[MODULE];
+
+        if (!data) return;
+
+        const archive = database.modules.archive;
+
+        const articleIds = new Set(
+            archive.articles.map(article => article.id)
+        );
+
+        for (const collection of data.collections) {
+
+            collection.members = collection.members
+                .filter(articleId =>
+                    articleIds.has(articleId)
+                );
+
+        }
+
+        /*
+           Profiles, relationships and historical events
+           are deliberately retained.
+
+           Missing articles can be identified by their IDs
+           and may be restored through a previous backup.
+        */
+
+    }
+
+    /* =====================================================
+       13 — MODULE REGISTRATION
+       ===================================================== */
+
+    A.data.registerExtension(MODULE, {
+
+        create: createWorldbuilding
+
+    });
+
+    /*
+       Use independent normalizer and validator registrations.
+
+       The V2.7 app.js extension also registers the module.
+       These callbacks therefore remain active even if the
+       module's create function is registered again.
+    */
+
+    A.data.registerNormalizer(
+
+        "worldbuilding-v27",
+
+        database => {
+
+            database.modules[MODULE] =
+                normalizeWorldbuilding(
+                    database.modules[MODULE]
+                );
+
+            integrateArchive(database);
+
+        }
+
+    );
+
+    A.data.registerValidator(
+
+        "worldbuilding-v27",
+
+        database => {
+
+            return validateWorldbuilding(
+                database.modules[MODULE]
+            );
+
+        }
+
+    );
+
+    /* =====================================================
+       14 — BACKUP CONFIGURATION
+       ===================================================== */
+
+    A.data.backupFilename = function () {
+
+        const timestamp = now()
+
+            .replace(/[:.]/g, "-")
+
+            .slice(0, 19);
+
+        return `Aether-V2.7-${timestamp}.json`;
+
+    };
+
+    const originalInspectBackup =
+        A.data.inspectBackup;
+
+    A.data.inspectBackup = function (input) {
+
+        const summary = originalInspectBackup(input);
+
+        const database = A.data.deserialize(input);
+
+        const data = database.modules[MODULE];
+
+        return {
+
+            ...summary,
+
+            properties: data.properties.length,
+
+            profiles: Object.keys(data.profiles).length,
+
+            collections: data.collections.length,
+
+            templates: data.templates.length,
+
+            relationships: data.relationships.length,
+
+            networks: data.networks.length,
+
+            calendars: data.calendars.length,
+
+            eras: data.eras.length,
+
+            events: data.events.length
+
+        };
+
+    };
+
+    /* =====================================================
+       15 — PUBLIC DATA UTILITIES
+       ===================================================== */
+
+    A.worldData = {
+
+        create: createWorldbuilding,
+
+        createProfile,
+
+        normalize: normalizeWorldbuilding,
+
+        validate: validateWorldbuilding,
+
+        normalizeLayout,
+
+        normalizeProfile,
+
+        calendarYearLength,
+
+        calendarDateNumber,
+
+        propertyTypes: [...PROPERTY_TYPES],
+
+        relationshipTypes: [...RELATIONSHIP_TYPES],
+
+        collectionModes: [...COLLECTION_MODES],
+
+        ruleOperators: [...RULE_OPERATORS],
+
+        densities: [...DENSITIES],
+
+        certainties: [...CERTAINTIES],
+
+        get version() {
+
+            return 1;
+
+        }
+
+    };
+
+})();
+
+/* =========================================================
+   END — AETHER V2.7 DATA EXTENSION
+
+   Storage location: unchanged
+   Database schema: 2
+   Application version: 2.7
+   Worldbuilding module version: 1
+
+   Future data extensions may be appended below.
+   ========================================================= */
+
