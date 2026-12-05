@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -18,9 +19,9 @@
           content="black-translucent">
 
     <meta name="description"
-          content="Aether — A personal worldbuilding archive.">
+          content="Aether — An interconnected worldbuilding environment.">
 
-    <title>Aether — Worldbuilding</title>
+    <title>Aether — Worldbuilding Suite</title>
 
     <link rel="preconnect"
           href="https://fonts.googleapis.com">
@@ -32,39 +33,91 @@
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500;1,600;1,700&family=Jost:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Cinzel:wght@400;500;600;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=IM+Fell+English:ital@0;1&family=Great+Vibes&family=JetBrains+Mono:wght@400;500;700&display=swap"
           rel="stylesheet">
 
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet"
+          href="./style.css?v=2.7.0">
+
+    <script>
+
+        window.addEventListener("error", function(event) {
+
+            const message =
+                document.getElementById("startup-message");
+
+            if (message && event.message) {
+
+                message.textContent =
+                    "Unable to open Aether: " + event.message;
+
+            }
+
+        });
+
+        window.addEventListener(
+            "unhandledrejection",
+            function(event) {
+
+                const message =
+                    document.getElementById("startup-message");
+
+                if (message) {
+
+                    message.textContent =
+                        "Unable to open Aether: " +
+                        (event.reason?.message ||
+                         String(event.reason));
+
+                }
+
+            }
+        );
+
+    </script>
 
 </head>
 
 <body>
 
-    <!-- APPLICATION -->
-
     <main id="app" aria-label="Aether Worldbuilding">
 
-        <div id="aether-menu-root"></div>
+        <div id="aether-menu-root">
+
+            <div style="
+                height:100%;
+                display:grid;
+                place-content:center;
+                text-align:center;
+                color:#e6bd8b;
+                padding:24px;
+            ">
+
+                <div style="
+                    font-size:24px;
+                    margin-bottom:12px;
+                ">◇</div>
+
+                <p id="startup-message"
+                   role="status">
+
+                    Opening your world...
+
+                </p>
+
+            </div>
+
+        </div>
 
         <div id="aether-page-root" hidden></div>
 
     </main>
-
-
-    <!-- NOTIFICATIONS -->
 
     <div id="notification-root"
          role="status"
          aria-live="polite">
     </div>
 
-
-    <!-- DIALOGS -->
-
     <dialog id="aether-dialog"
             class="archive-dialog">
     </dialog>
-
-
-    <!-- FILE INPUTS -->
 
     <input id="backup-input"
            type="file"
@@ -76,9 +129,6 @@
            accept="image/*"
            hidden>
 
-
-    <!-- JAVASCRIPT REQUIRED -->
-
     <noscript>
 
         <div style="padding:24px;color:#e6bd8b">
@@ -89,11 +139,9 @@
 
     </noscript>
 
+    <script src="./data.js?v=2.7.0" defer></script>
 
-    <!-- APPLICATION MODULES -->
-
-    <script src="data.js" defer></script>
-    <script src="app.js" defer></script>
+    <script src="./app.js?v=2.7.0" defer></script>
 
 </body>
 </html>
