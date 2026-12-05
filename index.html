@@ -23,7 +23,12 @@
     <meta name="application-name"
           content="Aether">
 
+    <meta name="aether-version"
+          content="3.1.0">
+
     <title>Aether — Worldbuilding Suite</title>
+
+    <!-- TYPOGRAPHY -->
 
     <link rel="preconnect"
           href="https://fonts.googleapis.com">
@@ -36,7 +41,9 @@
           rel="stylesheet">
 
     <link rel="stylesheet"
-          href="./style.css?v=3.0.0">
+          href="./style.css?v=3.1.0">
+
+    <!-- STARTUP ERROR HANDLING -->
 
     <script>
 
@@ -48,7 +55,8 @@
             if (message && event.message) {
 
                 message.textContent =
-                    "Unable to open Aether: " + event.message;
+                    "Unable to open Aether: " +
+                    event.message;
 
             }
 
@@ -121,18 +129,39 @@
          aria-live="polite">
     </div>
 
-    <!-- SHARED DIALOG -->
+    <!-- SHARED APPLICATION DIALOG -->
 
     <dialog id="aether-dialog"
             class="archive-dialog">
     </dialog>
 
-    <!-- ATLAS DIALOG -->
+    <!-- ATLAS EDITING DIALOG -->
 
     <dialog id="atlas-dialog"
             class="archive-dialog atlas-dialog"
             aria-label="Atlas configuration">
     </dialog>
+
+    <!-- V3.1 CARTOGRAPHIC STUDIO -->
+
+    <dialog id="atlas-studio-dialog"
+            class="atlas-studio-dialog"
+            aria-label="Cartographic studio">
+    </dialog>
+
+    <!-- V3.1 GEOGRAPHICAL INFORMATION -->
+
+    <dialog id="atlas-detail-dialog"
+            class="archive-dialog atlas-detail-dialog"
+            aria-label="Geographical information">
+    </dialog>
+
+    <!-- V3.1 EXPORT SURFACE -->
+
+    <canvas id="atlas-export-canvas"
+            aria-hidden="true"
+            hidden>
+    </canvas>
 
     <!-- WORLD BACKUP -->
 
@@ -177,9 +206,9 @@
 
     <!-- APPLICATION CORE -->
 
-    <script src="./data.js?v=3.0.0" defer></script>
+    <script src="./data.js?v=3.1.0" defer></script>
 
-    <script src="./app.js?v=3.0.0" defer></script>
+    <script src="./app.js?v=3.1.0" defer></script>
 
 </body>
 </html>
