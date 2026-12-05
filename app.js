@@ -4378,3 +4378,4146 @@
    Additional modules may be appended below.
    ========================================================= */
 
+
+/* =========================================================
+   AETHER — V2.7
+   WORLDBUILDING SUITE EXTENSION
+   Append below the existing V2.2 application.
+   ========================================================= */
+
+(() => {
+
+    "use strict";
+
+    const A = window.Aether;
+    const app = A.app;
+
+    const MODULE = "worldbuilding";
+
+    const $ = selector =>
+        document.querySelector(selector);
+
+    const esc = value =>
+        app.escape(String(value ?? ""));
+
+    const clone = value =>
+        JSON.parse(JSON.stringify(value));
+
+    const uid = () =>
+        globalThis.crypto?.randomUUID?.() ||
+        Date.now().toString(36) +
+        Math.random().toString(36).slice(2);
+
+    const now = () =>
+        new Date().toISOString();
+
+    const defaults = () => ({
+        version: 1,
+        properties: [],
+        profiles: {},
+        collections: [],
+        templates: [],
+        relationships: [],
+        networks: [],
+        calendars: [],
+        eras: [],
+        events: [],
+        preferences: {
+            density: "compact"
+        }
+    });
+
+    A.data.registerExtension(MODULE, {
+        create: defaults
+    });
+
+    const state = {
+        search: "",
+        collection: "",
+        network: "",
+        calendar: "",
+        property: "",
+        comparison: new Set(),
+        zoom: 1,
+        chart: "bar",
+        relationshipFilter: "",
+        timelineFilter: "",
+        dragging: null
+    };
+
+    const modules = [
+        {
+            id: "collections",
+            number: "01",
+            name: "Collections",
+            subtitle: "Curated & dynamic libraries",
+            symbol: "◇"
+        },
+        {
+            id: "intelligence",
+            number: "02",
+            name: "Intelligence",
+            subtitle: "Properties, aliases & tags",
+            symbol: "✧"
+        },
+        {
+            id: "nexus",
+            number: "03",
+            name: "Nexus",
+            subtitle: "Relationships & family trees",
+            symbol: "⌘"
+        },
+        {
+            id: "chronicle",
+            number: "04",
+            name: "Chronicle",
+            subtitle: "Calendars, eras & history",
+            symbol: "◷"
+        },
+        {
+            id: "codex",
+            number: "05",
+            name: "Codex",
+            subtitle: "Statistics & comparisons",
+            symbol: "▥"
+        },
+        {
+            id: "templates",
+            number: "06",
+            name: "Templates",
+            subtitle: "Reusable article compositions",
+            symbol: "▤"
+        }
+    ];
+
+    function database() {
+        return app.getDatabase();
+    }
+
+    function world() {
+        return database().modules[MODULE] || defaults();
+    }
+
+    function archive() {
+        return database().modules.archive;
+    }
+
+    function articles() {
+        return archive().articles || [];
+    }
+
+    function article(id) {
+        return articles().find(a => a.id === id);
+    }
+
+    function articleName(id) {
+        return article(id)?.name || "Missing article";
+    }
+
+    function profile(id) {
+        return world().profiles[id] || {
+            aliases: [],
+            tags: [],
+            values: {}
+        };
+    }
+
+    function ensureProfile(data, id) {
+
+        if (!data.profiles[id]) {
+
+            data.profiles[id] = {
+                aliases: [],
+                tags: [],
+                values: {}
+            };
+
+        }
+
+        return data.profiles[id];
+
+    }
+
+    async function change(updater, refresh = true) {
+
+        await app.updateDatabase(db => {
+
+            if (!db.modules[MODULE]) {
+                db.modules[MODULE] = defaults();
+            }
+
+            updater(db.modules[MODULE], db);
+
+        }, MODULE);
+
+        if (refresh) app.refresh();
+
+    }
+
+    function notify(message) {
+        app.notify("Aether", message);
+    }
+
+    function btn(label, action, id = "", primary = false) {
+
+        return `
+            <button type="button"
+                class="archive-button ${primary ? "is-primary" : ""}"
+                data-action="wb-${esc(action)}"
+                data-id="${esc(id)}">
+                ${esc(label)}
+            </button>`;
+
+    }
+
+    function field(label, name, value = "", type = "text") {
+
+        return `
+            <label class="ae-form-field">
+                <span>${esc(label)}</span>
+                <input class="archive-field"
+                    type="${esc(type)}"
+                    name="${esc(name)}"
+                    value="${esc(value)}">
+            </label>`;
+
+    }
+
+    function textarea(label, name, value = "") {
+
+        return `
+            <label class="ae-form-field">
+                <span>${esc(label)}</span>
+                <textarea class="archive-field"
+                    name="${esc(name)}"
+                    rows="3">${esc(value)}</textarea>
+            </label>`;
+
+    }
+
+    function select(label, name, options, selected = "") {
+
+        return `
+            <label class="ae-form-field">
+                <span>${esc(label)}</span>
+                <select class="archive-select"
+                    name="${esc(name)}">
+
+                    ${options.map(option => `
+                        <option
+                            value="${esc(option.value)}"
+                            ${String(option.value) === String(selected)
+                                ? "selected" : ""}>
+                            ${esc(option.label)}
+                        </option>
+                    `).join("")}
+
+                </select>
+            </label>`;
+
+    }
+
+    function articleOptions(blank = true) {
+
+        return [
+            ...(blank ? [{
+                value: "",
+                label: "Select article"
+            }] : []),
+
+            ...articles().map(a => ({
+                value: a.id,
+                label: a.name
+            }))
+        ];
+
+    }
+
+    function empty(title, description = "") {
+
+        return `
+            <div class="archive-empty">
+                <div class="archive-empty-symbol">◇</div>
+                <h3>${esc(title)}</h3>
+                <p>${esc(description)}</p>
+            </div>`;
+
+    }
+
+    function form(title, body, callback) {
+
+        app.closeDialog();
+
+        app.openDialog({
+            title,
+            kicker: "Worldbuilding Suite",
+            body: `
+                <form id="wb-dialog-form">
+                    ${body}
+                    <div class="wb-form-actions">
+                        <button type="submit"
+                            class="archive-button is-primary">
+                            Save
+                        </button>
+                    </div>
+                </form>`
+        });
+
+        const element = $("#wb-dialog-form");
+
+        element?.addEventListener("submit", async event => {
+
+            event.preventDefault();
+
+            const submit =
+                element.querySelector("[type=submit]");
+
+            submit.disabled = true;
+
+            try {
+
+                await callback(
+                    Object.fromEntries(new FormData(element))
+                );
+
+                app.closeDialog();
+                app.refresh();
+
+            } catch (error) {
+
+                app.report(error);
+                submit.disabled = false;
+
+            }
+
+        });
+
+    }
+
+    function requireName(value) {
+
+        const name = String(value || "").trim();
+
+        if (!name) {
+            throw new Error("A name is required.");
+        }
+
+        return name;
+
+    }
+
+    function removeFrom(list, id) {
+
+        const index = list.findIndex(item => item.id === id);
+
+        if (index >= 0) list.splice(index, 1);
+
+    }
+
+    function confirmRemove(title, callback) {
+
+        form(
+            title,
+            `<p>This removes the selected entry.
+                Your original archive articles remain intact.</p>`,
+            callback
+        );
+
+    }
+
+    function on(action, handler) {
+
+        app.registerAction(
+            "wb-" + action,
+            async context => {
+
+                try {
+                    await handler(context);
+                } catch (error) {
+                    app.report(error);
+                }
+
+            }
+        );
+
+    }
+
+    function navigate(page) {
+
+        state.search = "";
+
+        return app.navigate("wb-" + page);
+
+    }
+
+    /* =====================================================
+       01 — SHARED WORKSPACE
+       ===================================================== */
+
+    function page(title, subtitle, content, tools = "") {
+
+        $("#aether-page-root").innerHTML = `
+            <section class="archive-page wb-page">
+
+                <div class="archive-container wb-container">
+
+                    <div class="archive-topbar">
+
+                        <button class="archive-back"
+                            data-action="wb-hub">
+                            ‹ Worldbuilding
+                        </button>
+
+                        <span class="archive-eyebrow">
+                            AETHER / V2.7
+                        </span>
+
+                    </div>
+
+                    <header class="archive-heading wb-heading">
+
+                        <h1>${esc(title)}</h1>
+                        <p>${esc(subtitle)}</p>
+
+                    </header>
+
+                    ${tools ? `
+                        <div class="wb-toolbar">
+                            ${tools}
+                        </div>
+                    ` : ""}
+
+                    ${content}
+
+                    <footer class="archive-footer">
+                        AETHER — WORLDBUILDING SUITE
+                    </footer>
+
+                </div>
+
+            </section>`;
+
+    }
+
+    function renderHub() {
+
+        const data = world();
+
+        page(
+            "Worldbuilding",
+            "A thousand stories. One world.",
+            `
+                <div class="wb-overview">
+
+                    <div>
+                        <strong>${articles().length}</strong>
+                        <span>Articles</span>
+                    </div>
+
+                    <div>
+                        <strong>${data.relationships.length}</strong>
+                        <span>Connections</span>
+                    </div>
+
+                    <div>
+                        <strong>${data.events.length}</strong>
+                        <span>Events</span>
+                    </div>
+
+                </div>
+
+                <div class="wb-module-grid">
+
+                    ${modules.map(module => `
+                        <button class="wb-module-card"
+                            data-action="wb-navigate"
+                            data-id="${module.id}">
+
+                            <div class="wb-module-top">
+                                <span>${module.number}</span>
+                                <span>${module.symbol}</span>
+                            </div>
+
+                            <h2>${module.name}</h2>
+                            <p>${module.subtitle}</p>
+
+                        </button>
+                    `).join("")}
+
+                </div>
+            `,
+            btn("Main menu", "menu") +
+            btn("Archive", "archive")
+        );
+
+    }
+
+    on("hub", () => navigate("hub"));
+    on("navigate", ({id}) => navigate(id));
+    on("menu", () => app.showMenu());
+    on("archive", () => app.openArchive());
+    on("article", ({id}) => app.openArticle(id));
+
+    app.registerMenuAction(
+        "collections",
+        () => navigate("hub")
+    );
+
+    /* =====================================================
+       02 — ARTICLE SEARCH
+       ===================================================== */
+
+    function searchableText(a) {
+
+        const p = profile(a.id);
+
+        const text = (a.blocks || [])
+            .map(block => {
+
+                const element =
+                    document.createElement("template");
+
+                element.innerHTML =
+                    String(block.text || "");
+
+                return [
+                    block.label || "",
+                    element.content.textContent || ""
+                ].join(" ");
+
+            }).join(" ");
+
+        return [
+            a.name,
+            a.subtitle,
+            ...p.aliases,
+            ...p.tags,
+            ...Object.values(p.values),
+            text
+        ].join(" ").toLowerCase();
+
+    }
+
+    function searchArticles(query) {
+
+        const words = String(query || "")
+            .toLowerCase()
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+
+        return articles().filter(a => {
+
+            const text = searchableText(a);
+
+            return words.every(word =>
+                text.includes(word)
+            );
+
+        });
+
+    }
+
+    function articleRow(a, tools = "") {
+
+        const p = profile(a.id);
+
+        return `
+            <div class="wb-article-row">
+
+                <div class="wb-article-main">
+
+                    <button class="wb-article-name"
+                        data-action="wb-article"
+                        data-id="${esc(a.id)}">
+
+                        ${esc(a.name)}
+
+                    </button>
+
+                    ${a.subtitle ? `
+                        <small>${esc(a.subtitle)}</small>
+                    ` : ""}
+
+                    ${p.tags.length ? `
+                        <div class="wb-tags">
+                            ${p.tags.map(tag => `
+                                <span>${esc(tag)}</span>
+                            `).join("")}
+                        </div>
+                    ` : ""}
+
+                </div>
+
+                <div class="wb-row-actions">
+                    ${tools}
+                </div>
+
+            </div>`;
+
+    }
+
+    function searchBox(placeholder = "Search articles...") {
+
+        return `
+            <div class="archive-search wb-search">
+                <input id="wb-search"
+                    value="${esc(state.search)}"
+                    placeholder="${esc(placeholder)}">
+            </div>`;
+
+    }
+
+    function bindSearch(renderer) {
+
+        $("#wb-search")?.addEventListener(
+            "input",
+            event => {
+
+                state.search = event.target.value;
+                renderer();
+
+            }
+        );
+
+    }
+
+    /* =====================================================
+       03 — STRUCTURED PROPERTIES
+       ===================================================== */
+
+    const propertyTypes = [
+        ["text", "Text"],
+        ["number", "Number"],
+        ["percentage", "Percentage"],
+        ["measurement", "Measurement"],
+        ["choice", "Selection"],
+        ["boolean", "Yes / No"],
+        ["date", "Date"],
+        ["color", "Color"],
+        ["reference", "Article reference"]
+    ];
+
+    function propertyInput(definition, value = "") {
+
+        const name = "property-" + definition.id;
+
+        switch (definition.type) {
+
+            case "choice":
+
+                return select(
+                    definition.name,
+                    name,
+                    [
+                        {value: "", label: "Not specified"},
+                        ...definition.options.map(option => ({
+                            value: option,
+                            label: option
+                        }))
+                    ],
+                    value
+                );
+
+            case "boolean":
+
+                return select(
+                    definition.name,
+                    name,
+                    [
+                        {value: "", label: "Not specified"},
+                        {value: "yes", label: "Yes"},
+                        {value: "no", label: "No"}
+                    ],
+                    value
+                );
+
+            case "reference":
+
+                return select(
+                    definition.name,
+                    name,
+                    articleOptions(),
+                    value
+                );
+
+            case "number":
+            case "measurement":
+            case "percentage":
+
+                return `
+                    <label class="ae-form-field">
+                        <span>
+                            ${esc(definition.name)}
+                            ${definition.unit
+                                ? `(${esc(definition.unit)})`
+                                : ""}
+                        </span>
+
+                        <input class="archive-field"
+                            type="number"
+                            step="any"
+                            name="${esc(name)}"
+                            value="${esc(value)}">
+
+                    </label>`;
+
+            default:
+
+                return field(
+                    definition.name,
+                    name,
+                    value
+                );
+
+        }
+
+    }
+
+    function editProperty(id = "") {
+
+        const old = world().properties
+            .find(p => p.id === id);
+
+        form(
+            old ? "Edit property" : "New property",
+            field("Property name", "name", old?.name) +
+
+            select(
+                "Data type",
+                "type",
+                propertyTypes.map(([value, label]) => ({
+                    value,
+                    label
+                })),
+                old?.type || "text"
+            ) +
+
+            field("Unit", "unit", old?.unit) +
+
+            textarea(
+                "Selection options — one per line",
+                "options",
+                old?.options?.join("\n")
+            ),
+
+            async values => {
+
+                const entry = {
+                    id: old?.id || uid(),
+                    name: requireName(values.name),
+                    type: values.type,
+                    unit: values.unit.trim(),
+                    options: values.options
+                        .split("\n")
+                        .map(s => s.trim())
+                        .filter(Boolean)
+                };
+
+                await change(data => {
+
+                    const index = data.properties
+                        .findIndex(p => p.id === entry.id);
+
+                    if (index >= 0) {
+                        data.properties[index] = entry;
+                    } else {
+                        data.properties.push(entry);
+                    }
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function editProfile(id) {
+
+        const a = article(id);
+
+        if (!a) return;
+
+        const p = profile(id);
+        const definitions = world().properties;
+
+        form(
+            a.name,
+
+            textarea(
+                "Aliases — one per line",
+                "aliases",
+                p.aliases.join("\n")
+            ) +
+
+            textarea(
+                "Tags — one per line",
+                "tags",
+                p.tags.join("\n")
+            ) +
+
+            `<h3 class="ae-form-heading">
+                Structured properties
+            </h3>` +
+
+            definitions.map(definition =>
+                propertyInput(
+                    definition,
+                    p.values[definition.id] ?? ""
+                )
+            ).join(""),
+
+            async values => {
+
+                await change(data => {
+
+                    const target =
+                        ensureProfile(data, id);
+
+                    target.aliases = [
+                        ...new Set(
+                            values.aliases
+                                .split("\n")
+                                .map(s => s.trim())
+                                .filter(Boolean)
+                        )
+                    ];
+
+                    target.tags = [
+                        ...new Set(
+                            values.tags
+                                .split("\n")
+                                .map(s => s.trim())
+                                .filter(Boolean)
+                        )
+                    ];
+
+                    definitions.forEach(definition => {
+
+                        const value =
+                            values["property-" + definition.id];
+
+                        if (value === "") {
+
+                            delete target.values[definition.id];
+
+                        } else {
+
+                            target.values[definition.id] = value;
+
+                        }
+
+                    });
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function renderIntelligence() {
+
+        const data = world();
+
+        page(
+            "Intelligence",
+            "Give your world structure.",
+            `
+                <h3 class="ae-form-heading">
+                    Property definitions
+                </h3>
+
+                <div class="wb-list">
+
+                    ${data.properties.map(p => `
+                        <div class="wb-list-row">
+
+                            <div>
+                                <strong>${esc(p.name)}</strong>
+                                <small>
+                                    ${esc(p.type)}
+                                    ${esc(p.unit)}
+                                </small>
+                            </div>
+
+                            ${btn("Edit", "property-edit", p.id)}
+                            ${btn("×", "property-delete", p.id)}
+
+                        </div>
+                    `).join("") || empty(
+                        "No properties yet",
+                        "Create optional properties for your articles."
+                    )}
+
+                </div>
+
+                <h3 class="ae-form-heading">
+                    Article index
+                </h3>
+
+                ${searchBox("Names, aliases, tags or content...")}
+
+                <div id="wb-intelligence-results"></div>
+            `,
+            btn("New property", "property-new", "", true)
+        );
+
+        function results() {
+
+            const found = searchArticles(state.search);
+
+            $("#wb-intelligence-results").innerHTML =
+                found.map(a =>
+                    articleRow(
+                        a,
+                        btn("Properties", "profile-edit", a.id)
+                    )
+                ).join("") || empty("No matching articles");
+
+        }
+
+        results();
+        bindSearch(results);
+
+    }
+
+    on("property-new", () => editProperty());
+
+    on("property-edit", ({id}) => editProperty(id));
+
+    on("profile-edit", ({id}) => editProfile(id));
+
+    on("property-delete", ({id}) => {
+
+        confirmRemove("Delete property?", async () => {
+
+            await change(data => {
+
+                removeFrom(data.properties, id);
+
+                Object.values(data.profiles)
+                    .forEach(p => delete p.values[id]);
+
+            }, false);
+
+        });
+
+    });
+
+    /* =====================================================
+       04 — COLLECTIONS
+       ===================================================== */
+
+    function collectionArticles(collection) {
+
+        if (collection.mode === "manual") {
+
+            return articles().filter(a =>
+                collection.members.includes(a.id)
+            );
+
+        }
+
+        return articles().filter(a => {
+
+            const p = profile(a.id);
+
+            return collection.rules.every(rule => {
+
+                let value = "";
+
+                if (rule.property === "tag") {
+                    value = p.tags.join(" ");
+                } else if (rule.property === "name") {
+                    value = a.name;
+                } else {
+                    value = p.values[rule.property] ?? "";
+                }
+
+                const actual = String(value).toLowerCase();
+                const expected = String(rule.value).toLowerCase();
+
+                switch (rule.operator) {
+
+                    case "equals":
+                        return actual === expected;
+
+                    case "contains":
+                        return actual.includes(expected);
+
+                    case "greater":
+                        return actual !== "" &&
+                            Number(actual) > Number(expected);
+
+                    case "less":
+                        return actual !== "" &&
+                            Number(actual) < Number(expected);
+
+                    case "exists":
+                        return actual !== "";
+
+                    default:
+                        return false;
+
+                }
+
+            });
+
+        });
+
+    }
+
+    function editCollection(id = "") {
+
+        const old = world().collections
+            .find(c => c.id === id);
+
+        form(
+            old ? "Edit collection" : "New collection",
+
+            field("Name", "name", old?.name) +
+
+            textarea(
+                "Description",
+                "description",
+                old?.description
+            ) +
+
+            select(
+                "Collection type",
+                "mode",
+                [
+                    {value: "manual", label: "Manual"},
+                    {value: "dynamic", label: "Dynamic"}
+                ],
+                old?.mode || "manual"
+            ),
+
+            async values => {
+
+                await change(data => {
+
+                    const entry = {
+                        id: old?.id || uid(),
+                        name: requireName(values.name),
+                        description: values.description,
+                        mode: values.mode,
+                        members: old?.members || [],
+                        rules: old?.rules || []
+                    };
+
+                    const index = data.collections
+                        .findIndex(c => c.id === entry.id);
+
+                    if (index >= 0) {
+                        data.collections[index] = entry;
+                    } else {
+                        data.collections.push(entry);
+                    }
+
+                    state.collection = entry.id;
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function editCollectionMembers(id) {
+
+        const collection = world().collections
+            .find(c => c.id === id);
+
+        if (!collection) return;
+
+        form(
+            "Collection members",
+
+            articles().map(a => `
+                <label class="ae-checkbox">
+                    <input type="checkbox"
+                        name="member-${esc(a.id)}"
+                        ${collection.members.includes(a.id)
+                            ? "checked" : ""}>
+                    ${esc(a.name)}
+                </label>
+            `).join(""),
+
+            async values => {
+
+                await change(data => {
+
+                    const target = data.collections
+                        .find(c => c.id === id);
+
+                    target.members = articles()
+                        .filter(a => values["member-" + a.id])
+                        .map(a => a.id);
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function addRule(id) {
+
+        form(
+            "Collection rule",
+
+            select(
+                "Property",
+                "property",
+                [
+                    {value: "tag", label: "Tags"},
+                    {value: "name", label: "Article name"},
+                    ...world().properties.map(p => ({
+                        value: p.id,
+                        label: p.name
+                    }))
+                ]
+            ) +
+
+            select(
+                "Condition",
+                "operator",
+                [
+                    {value: "equals", label: "Equals"},
+                    {value: "contains", label: "Contains"},
+                    {value: "greater", label: "Greater than"},
+                    {value: "less", label: "Less than"},
+                    {value: "exists", label: "Has a value"}
+                ]
+            ) +
+
+            field("Value", "value"),
+
+            async values => {
+
+                await change(data => {
+
+                    data.collections
+                        .find(c => c.id === id)
+                        .rules.push({
+                            id: uid(),
+                            ...values
+                        });
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function renderCollections() {
+
+        const data = world();
+
+        const current = data.collections
+            .find(c => c.id === state.collection);
+
+        page(
+            "Collections",
+            "Libraries without boundaries.",
+
+            `
+                <div class="wb-list">
+
+                    ${data.collections.map(c => `
+                        <div class="wb-list-row">
+
+                            <button class="wb-article-name"
+                                data-action="wb-collection-open"
+                                data-id="${esc(c.id)}">
+
+                                ${esc(c.name)}
+
+                                <small>
+                                    ${collectionArticles(c).length}
+                                    articles · ${esc(c.mode)}
+                                </small>
+
+                            </button>
+
+                            ${btn("Edit", "collection-edit", c.id)}
+                            ${btn("×", "collection-delete", c.id)}
+
+                        </div>
+                    `).join("") || empty("No collections yet")}
+
+                </div>
+
+                ${current ? `
+
+                    <h3 class="ae-form-heading">
+                        ${esc(current.name)}
+                    </h3>
+
+                    <p>${esc(current.description)}</p>
+
+                    <div class="wb-toolbar">
+
+                        ${current.mode === "manual"
+                            ? btn(
+                                "Choose articles",
+                                "collection-members",
+                                current.id
+                            )
+                            : btn(
+                                "Add rule",
+                                "collection-rule",
+                                current.id
+                            )}
+
+                    </div>
+
+                    ${current.mode === "dynamic"
+                        ? current.rules.map(rule => `
+                            <div class="wb-list-row">
+
+                                <small>
+                                    ${esc(
+                                        data.properties.find(
+                                            p => p.id === rule.property
+                                        )?.name || rule.property
+                                    )}
+                                    ${esc(rule.operator)}
+                                    ${esc(rule.value)}
+                                </small>
+
+                                ${btn(
+                                    "×",
+                                    "rule-delete",
+                                    current.id + ":" + rule.id
+                                )}
+
+                            </div>
+                        `).join("")
+                        : ""}
+
+                    ${collectionArticles(current)
+                        .map(a => articleRow(a))
+                        .join("") || empty("No matching articles")}
+
+                ` : ""}
+            `,
+
+            btn("New collection", "collection-new", "", true)
+        );
+
+    }
+
+    on("collection-new", () => editCollection());
+
+    on("collection-edit", ({id}) => editCollection(id));
+
+    on("collection-open", ({id}) => {
+
+        state.collection = id;
+        renderCollections();
+
+    });
+
+    on("collection-members", ({id}) =>
+        editCollectionMembers(id)
+    );
+
+    on("collection-rule", ({id}) => addRule(id));
+
+    on("collection-delete", ({id}) => {
+
+        confirmRemove("Delete collection?", async () => {
+
+            await change(data => {
+                removeFrom(data.collections, id);
+            }, false);
+
+            state.collection = "";
+
+        });
+
+    });
+
+    on("rule-delete", async ({id}) => {
+
+        const [collectionId, ruleId] = id.split(":");
+
+        await change(data => {
+
+            const collection = data.collections
+                .find(c => c.id === collectionId);
+
+            if (collection) {
+                removeFrom(collection.rules, ruleId);
+            }
+
+        });
+
+    });
+
+    /* =====================================================
+       05 — NEXUS RELATIONSHIPS
+       ===================================================== */
+
+    const relationshipTypes = [
+        "Parent of",
+        "Sibling of",
+        "Partner of",
+        "Friend of",
+        "Enemy of",
+        "Member of",
+        "Rules",
+        "Allied with",
+        "Located in",
+        "Descended from",
+        "Created",
+        "Influenced",
+        "Custom"
+    ];
+
+    function editRelationship(id = "") {
+
+        const old = world().relationships
+            .find(r => r.id === id);
+
+        form(
+            old ? "Edit relationship" : "New relationship",
+
+            select(
+                "Source article",
+                "source",
+                articleOptions(),
+                old?.source
+            ) +
+
+            select(
+                "Relationship",
+                "type",
+                relationshipTypes.map(type => ({
+                    value: type,
+                    label: type
+                })),
+                old?.type || "Parent of"
+            ) +
+
+            field(
+                "Custom relationship name",
+                "custom",
+                old?.custom
+            ) +
+
+            select(
+                "Target article",
+                "target",
+                articleOptions(),
+                old?.target
+            ) +
+
+            field("Start", "start", old?.start) +
+            field("End", "end", old?.end) +
+
+            textarea(
+                "Description",
+                "description",
+                old?.description
+            ),
+
+            async values => {
+
+                if (!article(values.source) ||
+                    !article(values.target)) {
+
+                    throw new Error(
+                        "Select two existing articles."
+                    );
+
+                }
+
+                if (values.source === values.target) {
+
+                    throw new Error(
+                        "Choose two different articles."
+                    );
+
+                }
+
+                if (values.type === "Custom") {
+                    requireName(values.custom);
+                }
+
+                const entry = {
+                    id: old?.id || uid(),
+                    ...values
+                };
+
+                await change(data => {
+
+                    const index = data.relationships
+                        .findIndex(r => r.id === entry.id);
+
+                    if (index >= 0) {
+                        data.relationships[index] = entry;
+                    } else {
+                        data.relationships.push(entry);
+                    }
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function relationLabel(r) {
+
+        return r.type === "Custom"
+            ? r.custom
+            : r.type;
+
+    }
+
+    function relationColor(r) {
+
+        if (["Parent of", "Sibling of", "Partner of"]
+            .includes(r.type)) return "#c68d5d";
+
+        if (r.type === "Enemy of") return "#bd7777";
+
+        if (r.type === "Allied with") return "#7baaab";
+
+        return "#9291ae";
+
+    }
+
+    function editNetwork() {
+
+        form(
+            "New relationship map",
+
+            field("Map name", "name") +
+
+            articles().map(a => `
+                <label class="ae-checkbox">
+
+                    <input type="checkbox"
+                        name="node-${esc(a.id)}">
+
+                    ${esc(a.name)}
+
+                </label>
+            `).join(""),
+
+            async values => {
+
+                const selected = articles()
+                    .filter(a => values["node-" + a.id]);
+
+                const entry = {
+                    id: uid(),
+                    name: requireName(values.name),
+                    nodes: selected.map((a, index) => ({
+                        articleId: a.id,
+                        x: 110 + (index % 3) * 190,
+                        y: 70 + Math.floor(index / 3) * 115
+                    }))
+                };
+
+                await change(data => {
+
+                    data.networks.push(entry);
+                    state.network = entry.id;
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function renderNetworkCanvas(network) {
+
+        if (!network) {
+            return empty(
+                "No relationship map selected",
+                "Create a map and choose its articles."
+            );
+        }
+
+        const nodes = network.nodes.filter(n =>
+            article(n.articleId)
+        );
+
+        const nodeMap = new Map(
+            nodes.map(n => [n.articleId, n])
+        );
+
+        const relationships = world().relationships
+            .filter(r =>
+                nodeMap.has(r.source) &&
+                nodeMap.has(r.target) &&
+                (!state.relationshipFilter ||
+                    r.type === state.relationshipFilter)
+            );
+
+        const width = Math.max(
+            700,
+            ...nodes.map(n => n.x + 130)
+        );
+
+        const height = Math.max(
+            460,
+            ...nodes.map(n => n.y + 90)
+        );
+
+        return `
+            <div class="wb-canvas-viewport">
+
+                <svg id="wb-network-svg"
+                    width="${width * state.zoom}"
+                    height="${height * state.zoom}"
+                    viewBox="0 0 ${width} ${height}">
+
+                    <defs>
+
+                        <pattern id="wb-dot-pattern"
+                            width="22"
+                            height="22"
+                            patternUnits="userSpaceOnUse">
+
+                            <circle cx="1" cy="1" r="0.8"
+                                fill="#7baaab"
+                                opacity=".25"/>
+
+                        </pattern>
+
+                        <marker id="wb-arrow"
+                            markerWidth="7"
+                            markerHeight="7"
+                            refX="6"
+                            refY="3.5"
+                            orient="auto">
+
+                            <path d="M0 0 L7 3.5 L0 7"
+                                fill="#7baaab"/>
+
+                        </marker>
+
+                    </defs>
+
+                    <rect width="100%" height="100%"
+                        fill="url(#wb-dot-pattern)"/>
+
+                    ${relationships.map(r => {
+
+                        const source = nodeMap.get(r.source);
+                        const target = nodeMap.get(r.target);
+
+                        return `
+                            <g class="wb-network-edge"
+                                data-source="${esc(r.source)}"
+                                data-target="${esc(r.target)}">
+
+                                <line
+                                    x1="${source.x}"
+                                    y1="${source.y}"
+                                    x2="${target.x}"
+                                    y2="${target.y}"
+                                    stroke="${relationColor(r)}"
+                                    stroke-width="1.5"/>
+
+                                <text
+                                    x="${(source.x + target.x) / 2}"
+                                    y="${(source.y + target.y) / 2 - 8}"
+                                    text-anchor="middle"
+                                    fill="#b8cfcc"
+                                    font-size="10">
+
+                                    ${esc(relationLabel(r))}
+
+                                </text>
+
+                            </g>`;
+
+                    }).join("")}
+
+                    ${nodes.map(n => `
+                        <g class="wb-network-node"
+                            data-node="${esc(n.articleId)}"
+                            transform="translate(${n.x} ${n.y})">
+
+                            <rect x="-78" y="-25"
+                                width="156" height="50"
+                                rx="5"
+                                fill="#172c36"
+                                stroke="#7baaab"/>
+
+                            <text x="0" y="4"
+                                text-anchor="middle"
+                                font-size="15"
+                                font-family="Georgia"
+                                fill="#e6bd8b">
+
+                                ${esc(
+                                    articleName(n.articleId)
+                                        .slice(0, 22)
+                                )}
+
+                            </text>
+
+                        </g>
+                    `).join("")}
+
+                </svg>
+
+            </div>`;
+
+    }
+
+    function bindNetworkDrag(network) {
+
+        const svg = $("#wb-network-svg");
+
+        if (!svg || !network) return;
+
+        let active = null;
+
+        function point(event) {
+
+            const p = svg.createSVGPoint();
+
+            p.x = event.clientX;
+            p.y = event.clientY;
+
+            return p.matrixTransform(
+                svg.getScreenCTM().inverse()
+            );
+
+        }
+
+        svg.addEventListener("pointerdown", event => {
+
+            const element = event.target
+                .closest("[data-node]");
+
+            if (!element) return;
+
+            const node = network.nodes.find(n =>
+                n.articleId === element.dataset.node
+            );
+
+            const p = point(event);
+
+            active = {
+                element,
+                node,
+                startX: p.x,
+                startY: p.y,
+                originalX: node.x,
+                originalY: node.y,
+                moved: false
+            };
+
+            svg.setPointerCapture(event.pointerId);
+
+            event.preventDefault();
+
+        });
+
+        svg.addEventListener("pointermove", event => {
+
+            if (!active) return;
+
+            const p = point(event);
+
+            const dx = p.x - active.startX;
+            const dy = p.y - active.startY;
+
+            if (Math.abs(dx) + Math.abs(dy) > 5) {
+                active.moved = true;
+            }
+
+            active.node.x = Math.max(
+                80,
+                active.originalX + dx
+            );
+
+            active.node.y = Math.max(
+                30,
+                active.originalY + dy
+            );
+
+            active.element.setAttribute(
+                "transform",
+                `translate(${active.node.x} ${active.node.y})`
+            );
+
+            svg.querySelectorAll(".wb-network-edge")
+                .forEach(edge => {
+
+                    const source = network.nodes.find(n =>
+                        n.articleId === edge.dataset.source
+                    );
+
+                    const target = network.nodes.find(n =>
+                        n.articleId === edge.dataset.target
+                    );
+
+                    const line = edge.querySelector("line");
+                    const text = edge.querySelector("text");
+
+                    line.setAttribute("x1", source.x);
+                    line.setAttribute("y1", source.y);
+                    line.setAttribute("x2", target.x);
+                    line.setAttribute("y2", target.y);
+
+                    text.setAttribute(
+                        "x",
+                        (source.x + target.x) / 2
+                    );
+
+                    text.setAttribute(
+                        "y",
+                        (source.y + target.y) / 2 - 8
+                    );
+
+                });
+
+        });
+
+        async function finish() {
+
+            if (!active) return;
+
+            const drag = active;
+            active = null;
+
+            try {
+
+                if (!drag.moved) {
+
+                    await app.openArticle(
+                        drag.node.articleId
+                    );
+
+                    return;
+
+                }
+
+                await change(data => {
+
+                    const target = data.networks.find(n =>
+                        n.id === network.id
+                    );
+
+                    if (target) {
+                        target.nodes = clone(network.nodes);
+                    }
+
+                });
+
+            } catch (error) {
+                app.report(error);
+            }
+
+        }
+
+        svg.addEventListener("pointerup", finish);
+
+        svg.addEventListener("pointercancel", () => {
+            active = null;
+            renderNexus();
+        });
+
+    }
+
+    function renderNexus() {
+
+        const data = world();
+
+        const network = data.networks
+            .find(n => n.id === state.network);
+
+        page(
+            "Nexus",
+            "Every existence is connected.",
+
+            `
+                <div class="wb-list">
+
+                    ${data.networks.map(n => `
+                        <div class="wb-list-row">
+
+                            <button class="wb-article-name"
+                                data-action="wb-network-open"
+                                data-id="${esc(n.id)}">
+
+                                ${esc(n.name)}
+
+                            </button>
+
+                            ${btn("×", "network-delete", n.id)}
+
+                        </div>
+                    `).join("")}
+
+                </div>
+
+                ${network ? `
+
+                    <h3 class="ae-form-heading">
+                        ${esc(network.name)}
+                    </h3>
+
+                    <div class="wb-toolbar">
+                        ${btn("−", "zoom-out")}
+                        ${btn(
+                            Math.round(state.zoom * 100) + "%",
+                            "zoom-reset"
+                        )}
+                        ${btn("+", "zoom-in")}
+                        ${btn("Add nodes", "network-members", network.id)}
+                    </div>
+
+                    <label class="ae-form-field">
+
+                        <span>Relationship filter</span>
+
+                        <select id="wb-relation-filter"
+                            class="archive-select">
+
+                            <option value="">All relationships</option>
+
+                            ${relationshipTypes.map(type => `
+                                <option value="${esc(type)}"
+                                    ${state.relationshipFilter === type
+                                        ? "selected" : ""}>
+
+                                    ${esc(type)}
+
+                                </option>
+                            `).join("")}
+
+                        </select>
+
+                    </label>
+
+                    ${renderNetworkCanvas(network)}
+
+                ` : ""}
+
+                <h3 class="ae-form-heading">
+                    Relationship index
+                </h3>
+
+                ${data.relationships.map(r => `
+                    <div class="wb-relation-row">
+
+                        <div class="wb-relation-content">
+
+                            <button class="wb-article-name"
+                                data-action="wb-article"
+                                data-id="${esc(r.source)}">
+
+                                ${esc(articleName(r.source))}
+
+                            </button>
+
+                            <span class="wb-relation-type"
+                                style="color:${relationColor(r)}">
+
+                                ${esc(relationLabel(r))} →
+
+                            </span>
+
+                            <button class="wb-article-name"
+                                data-action="wb-article"
+                                data-id="${esc(r.target)}">
+
+                                ${esc(articleName(r.target))}
+
+                            </button>
+
+                            ${r.description
+                                ? `<small>${esc(r.description)}</small>`
+                                : ""}
+
+                        </div>
+
+                        ${btn("Edit", "relationship-edit", r.id)}
+                        ${btn("×", "relationship-delete", r.id)}
+
+                    </div>
+                `).join("") || empty("No relationships yet")}
+            `,
+
+            btn("New map", "network-new", "", true) +
+            btn("New relationship", "relationship-new")
+        );
+
+        $("#wb-relation-filter")?.addEventListener(
+            "change",
+            event => {
+
+                state.relationshipFilter = event.target.value;
+                renderNexus();
+
+            }
+        );
+
+        bindNetworkDrag(network);
+
+    }
+
+    on("network-new", editNetwork);
+
+    on("network-open", ({id}) => {
+
+        state.network = id;
+        renderNexus();
+
+    });
+
+    on("network-members", ({id}) => {
+
+        const network = world().networks
+            .find(n => n.id === id);
+
+        if (!network) return;
+
+        form(
+            "Map articles",
+
+            articles().map(a => `
+                <label class="ae-checkbox">
+
+                    <input type="checkbox"
+                        name="node-${esc(a.id)}"
+                        ${network.nodes.some(n =>
+                            n.articleId === a.id)
+                            ? "checked" : ""}>
+
+                    ${esc(a.name)}
+
+                </label>
+            `).join(""),
+
+            async values => {
+
+                await change(data => {
+
+                    const target = data.networks
+                        .find(n => n.id === id);
+
+                    target.nodes = articles()
+                        .filter(a => values["node-" + a.id])
+                        .map((a, index) =>
+
+                            target.nodes.find(n =>
+                                n.articleId === a.id
+                            ) || {
+                                articleId: a.id,
+                                x: 110 + index % 3 * 190,
+                                y: 70 + Math.floor(index / 3) * 115
+                            }
+
+                        );
+
+                }, false);
+
+            }
+        );
+
+    });
+
+    on("network-delete", ({id}) => {
+
+        confirmRemove("Delete relationship map?", async () => {
+
+            await change(data => {
+                removeFrom(data.networks, id);
+            }, false);
+
+            state.network = "";
+
+        });
+
+    });
+
+    on("zoom-in", () => {
+
+        state.zoom = Math.min(3, state.zoom + .2);
+        renderNexus();
+
+    });
+
+    on("zoom-out", () => {
+
+        state.zoom = Math.max(.4, state.zoom - .2);
+        renderNexus();
+
+    });
+
+    on("zoom-reset", () => {
+
+        state.zoom = 1;
+        renderNexus();
+
+    });
+
+    on("relationship-new", () => editRelationship());
+
+    on("relationship-edit", ({id}) =>
+        editRelationship(id)
+    );
+
+    on("relationship-delete", ({id}) => {
+
+        confirmRemove("Delete relationship?", async () => {
+
+            await change(data => {
+                removeFrom(data.relationships, id);
+            }, false);
+
+        });
+
+    });
+
+    /* =====================================================
+       06 — FAMILY RELATIONSHIP CALCULATIONS
+       ===================================================== */
+
+    function parentsOf(id) {
+
+        return world().relationships
+            .filter(r =>
+                r.type === "Parent of" &&
+                r.target === id
+            )
+            .map(r => r.source);
+
+    }
+
+    function childrenOf(id) {
+
+        return world().relationships
+            .filter(r =>
+                r.type === "Parent of" &&
+                r.source === id
+            )
+            .map(r => r.target);
+
+    }
+
+    function ancestorsOf(id, limit = 30) {
+
+        const result = new Map();
+        const queue = [{id, depth: 0}];
+
+        while (queue.length) {
+
+            const current = queue.shift();
+
+            if (current.depth > limit) continue;
+
+            if (result.has(current.id)) continue;
+
+            result.set(current.id, current.depth);
+
+            parentsOf(current.id).forEach(parent => {
+
+                queue.push({
+                    id: parent,
+                    depth: current.depth + 1
+                });
+
+            });
+
+        }
+
+        return result;
+
+    }
+
+    function familyRelationship(first, second) {
+
+        if (first === second) return "Same person";
+
+        const a = ancestorsOf(first);
+        const b = ancestorsOf(second);
+
+        if (a.has(second)) {
+
+            const depth = a.get(second);
+
+            if (depth === 1) return "Parent";
+            if (depth === 2) return "Grandparent";
+
+            return "Great-".repeat(depth - 2) +
+                "grandparent";
+
+        }
+
+        if (b.has(first)) {
+
+            const depth = b.get(first);
+
+            if (depth === 1) return "Child";
+            if (depth === 2) return "Grandchild";
+
+            return "Great-".repeat(depth - 2) +
+                "grandchild";
+
+        }
+
+        const common = [...a.keys()]
+            .filter(id => b.has(id))
+            .map(id => ({
+                id,
+                a: a.get(id),
+                b: b.get(id)
+            }))
+            .sort((x, y) =>
+                x.a + x.b - y.a - y.b
+            );
+
+        if (!common.length) {
+            return "No shared recorded ancestor";
+        }
+
+        const nearest = common[0];
+
+        if (nearest.a === 1 && nearest.b === 1) {
+            return "Sibling";
+        }
+
+        if (nearest.a === 1) {
+
+            return "Great-".repeat(
+                Math.max(0, nearest.b - 2)
+            ) + "niece / nephew";
+
+        }
+
+        if (nearest.b === 1) {
+
+            return "Great-".repeat(
+                Math.max(0, nearest.a - 2)
+            ) + "aunt / uncle";
+
+        }
+
+        const degree =
+            Math.min(nearest.a, nearest.b) - 1;
+
+        const removed =
+            Math.abs(nearest.a - nearest.b);
+
+        return `Cousin, degree ${degree}` +
+            (removed ? `, ${removed} time(s) removed` : "");
+
+    }
+
+    /* =====================================================
+       07 — CHRONICLE CALENDARS
+       ===================================================== */
+
+    function editCalendar(id = "") {
+
+        const old = world().calendars
+            .find(c => c.id === id);
+
+        form(
+            old ? "Edit calendar" : "New calendar",
+
+            field("Calendar name", "name", old?.name) +
+
+            field(
+                "Year designation",
+                "designation",
+                old?.designation || "AE"
+            ) +
+
+            textarea(
+                "Months — name:days, one per line",
+                "months",
+                old?.months.map(m =>
+                    `${m.name}:${m.days}`
+                ).join("\n") ||
+                "First Month:30\nSecond Month:30"
+            ),
+
+            async values => {
+
+                const months = values.months
+                    .split("\n")
+                    .filter(line => line.trim())
+                    .map(line => {
+
+                        const index = line.lastIndexOf(":");
+
+                        const name = line.slice(0, index).trim();
+                        const days = Number(line.slice(index + 1));
+
+                        if (index < 1 ||
+                            !name ||
+                            !Number.isInteger(days) ||
+                            days < 1 ||
+                            days > 100000) {
+
+                            throw new Error(
+                                "Use month name:number of days."
+                            );
+
+                        }
+
+                        return {name, days};
+
+                    });
+
+                if (!months.length) {
+                    throw new Error("Add at least one month.");
+                }
+
+                const entry = {
+                    id: old?.id || uid(),
+                    name: requireName(values.name),
+                    designation: values.designation,
+                    months
+                };
+
+                await change(data => {
+
+                    const index = data.calendars
+                        .findIndex(c => c.id === entry.id);
+
+                    if (index >= 0) {
+                        data.calendars[index] = entry;
+                    } else {
+                        data.calendars.push(entry);
+                    }
+
+                    state.calendar = entry.id;
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function yearLength(calendar) {
+
+        return calendar.months.reduce(
+            (sum, month) => sum + month.days,
+            0
+        );
+
+    }
+
+    function dateNumber(calendar, date) {
+
+        const year = Number(date.year);
+        const month = Number(date.month || 1);
+        const day = Number(date.day || 1);
+
+        if (!Number.isSafeInteger(year) ||
+            !Number.isInteger(month) ||
+            !Number.isInteger(day) ||
+            !calendar.months[month - 1] ||
+            day < 1 ||
+            day > calendar.months[month - 1].days) {
+
+            throw new Error("Invalid calendar date.");
+
+        }
+
+        return year * yearLength(calendar) +
+
+            calendar.months
+                .slice(0, month - 1)
+                .reduce((sum, m) => sum + m.days, 0) +
+
+            day - 1;
+
+    }
+
+    function formatDate(calendar, date) {
+
+        if (!date) return "Unknown";
+
+        return `${date.day} ` +
+            `${calendar.months[date.month - 1]?.name || "?"} ` +
+            `${date.year} ${calendar.designation}`;
+
+    }
+
+    function dateFields(prefix, calendar, date = {}) {
+
+        return `
+            <div class="wb-date-grid">
+
+                ${field(
+                    "Year",
+                    prefix + "Year",
+                    date.year ?? 0,
+                    "number"
+                )}
+
+                ${select(
+                    "Month",
+                    prefix + "Month",
+                    calendar.months.map((m, i) => ({
+                        value: i + 1,
+                        label: m.name
+                    })),
+                    date.month || 1
+                )}
+
+                ${field(
+                    "Day",
+                    prefix + "Day",
+                    date.day || 1,
+                    "number"
+                )}
+
+            </div>`;
+
+    }
+
+    function readDate(values, prefix) {
+
+        return {
+            year: Number(values[prefix + "Year"]),
+            month: Number(values[prefix + "Month"]),
+            day: Number(values[prefix + "Day"])
+        };
+
+    }
+
+    function editEvent(id = "") {
+
+        const data = world();
+
+        const old = data.events.find(e => e.id === id);
+
+        const calendar = data.calendars.find(c =>
+            c.id === (old?.calendarId || state.calendar)
+        );
+
+        if (!calendar) {
+            throw new Error("Create or select a calendar first.");
+        }
+
+        form(
+            old ? "Edit event" : "New historical event",
+
+            field("Event name", "name", old?.name) +
+
+            field(
+                "Timeline / historical group",
+                "group",
+                old?.group || "General"
+            ) +
+
+            select(
+                "Date certainty",
+                "certainty",
+                [
+                    {value: "exact", label: "Exact"},
+                    {value: "approximate", label: "Approximate"},
+                    {value: "disputed", label: "Disputed"}
+                ],
+                old?.certainty || "exact"
+            ) +
+
+            `<h3 class="ae-form-heading">Beginning</h3>` +
+
+            dateFields("start", calendar, old?.start) +
+
+            `<label class="ae-checkbox">
+                <input type="checkbox"
+                    name="hasEnd"
+                    ${old?.end ? "checked" : ""}>
+                Event has an ending date
+            </label>` +
+
+            dateFields("end", calendar, old?.end) +
+
+            select(
+                "Associated article",
+                "articleId",
+                articleOptions(),
+                old?.articleId
+            ) +
+
+            textarea(
+                "Description",
+                "description",
+                old?.description
+            ),
+
+            async values => {
+
+                const start = readDate(values, "start");
+
+                const end = values.hasEnd
+                    ? readDate(values, "end")
+                    : null;
+
+                const startNumber =
+                    dateNumber(calendar, start);
+
+                if (end &&
+                    dateNumber(calendar, end) < startNumber) {
+
+                    throw new Error(
+                        "The ending date precedes the beginning."
+                    );
+
+                }
+
+                const entry = {
+                    id: old?.id || uid(),
+                    calendarId: calendar.id,
+                    name: requireName(values.name),
+                    group: values.group.trim() || "General",
+                    certainty: values.certainty,
+                    start,
+                    end,
+                    articleId: values.articleId,
+                    description: values.description
+                };
+
+                await change(data => {
+
+                    const index = data.events
+                        .findIndex(e => e.id === entry.id);
+
+                    if (index >= 0) {
+                        data.events[index] = entry;
+                    } else {
+                        data.events.push(entry);
+                    }
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function editEra() {
+
+        const calendar = world().calendars
+            .find(c => c.id === state.calendar);
+
+        if (!calendar) {
+            throw new Error("Select a calendar first.");
+        }
+
+        form(
+            "New era",
+
+            field("Era name", "name") +
+            field("Beginning year", "start", 0, "number") +
+            field("Ending year", "end", 100, "number") +
+            textarea("Description", "description"),
+
+            async values => {
+
+                const start = Number(values.start);
+                const end = Number(values.end);
+
+                if (!Number.isSafeInteger(start) ||
+                    !Number.isSafeInteger(end) ||
+                    end < start) {
+
+                    throw new Error("Invalid era years.");
+
+                }
+
+                await change(data => {
+
+                    data.eras.push({
+                        id: uid(),
+                        calendarId: calendar.id,
+                        name: requireName(values.name),
+                        start,
+                        end,
+                        description: values.description
+                    });
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function renderTimeline(calendar, events) {
+
+        if (!events.length) {
+            return empty("No historical events yet");
+        }
+
+        const positions = events.map(e => ({
+            event: e,
+            start: dateNumber(calendar, e.start),
+            end: dateNumber(calendar, e.end || e.start)
+        }));
+
+        const min = Math.min(...positions.map(p => p.start));
+        const max = Math.max(...positions.map(p => p.end));
+        const span = Math.max(1, max - min);
+
+        return `
+            <div class="wb-timeline-viewport">
+
+                <div class="wb-timeline">
+
+                    <div class="wb-timeline-axis">
+
+                        ${Array.from({length: 6}, (_, i) => {
+
+                            const year = Math.floor(
+                                (min + span * i / 5) /
+                                yearLength(calendar)
+                            );
+
+                            return `
+                                <span>
+                                    ${year}
+                                    ${esc(calendar.designation)}
+                                </span>`;
+
+                        }).join("")}
+
+                    </div>
+
+                    ${positions.map(p => {
+
+                        const left =
+                            (p.start - min) / span * 100;
+
+                        const width =
+                            (p.end - p.start) / span * 100;
+
+                        return `
+                            <div class="wb-timeline-lane">
+
+                                <div class="wb-timeline-label">
+                                    ${esc(p.event.name)}
+                                </div>
+
+                                <div class="wb-timeline-track">
+
+                                    <button
+                                        class="wb-timeline-event"
+                                        data-action="wb-event-edit"
+                                        data-id="${esc(p.event.id)}"
+                                        style="
+                                            left:${Math.min(left, 98)}%;
+                                            width:${Math.max(2, width)}%;
+                                        "
+                                        title="${esc(p.event.name)}">
+
+                                    </button>
+
+                                </div>
+
+                            </div>`;
+
+                    }).join("")}
+
+                </div>
+
+            </div>`;
+
+    }
+
+    function renderChronicle() {
+
+        const data = world();
+
+        const calendar = data.calendars
+            .find(c => c.id === state.calendar);
+
+        const allEvents = calendar
+            ? data.events.filter(e =>
+                e.calendarId === calendar.id
+            )
+            : [];
+
+        const events = allEvents.filter(e =>
+            !state.timelineFilter ||
+            e.group === state.timelineFilter
+        ).sort((a, b) =>
+            dateNumber(calendar, a.start) -
+            dateNumber(calendar, b.start)
+        );
+
+        const groups = [
+            ...new Set(allEvents.map(e => e.group))
+        ];
+
+        page(
+            "Chronicle",
+            "Time remembers everything.",
+
+            `
+                <div class="wb-list">
+
+                    ${data.calendars.map(c => `
+                        <div class="wb-list-row">
+
+                            <button class="wb-article-name"
+                                data-action="wb-calendar-open"
+                                data-id="${esc(c.id)}">
+
+                                ${esc(c.name)}
+
+                                <small>
+                                    ${yearLength(c)} days per year
+                                </small>
+
+                            </button>
+
+                            ${btn("Edit", "calendar-edit", c.id)}
+
+                        </div>
+                    `).join("") || empty(
+                        "Create your first calendar"
+                    )}
+
+                </div>
+
+                ${calendar ? `
+
+                    <h3 class="ae-form-heading">
+                        ${esc(calendar.name)}
+                    </h3>
+
+                    <div class="wb-toolbar">
+
+                        ${btn("New event", "event-new", "", true)}
+                        ${btn("New era", "era-new")}
+                        ${btn("Calculate duration", "duration")}
+
+                    </div>
+
+                    <div class="wb-months">
+
+                        ${calendar.months.map(m => `
+                            <div>
+                                <strong>${esc(m.name)}</strong>
+                                <small>${m.days} days</small>
+                            </div>
+                        `).join("")}
+
+                    </div>
+
+                    <h3 class="ae-form-heading">Eras</h3>
+
+                    ${data.eras
+                        .filter(e => e.calendarId === calendar.id)
+                        .map(e => `
+                            <div class="wb-list-row">
+
+                                <div>
+                                    <strong>${esc(e.name)}</strong>
+                                    <small>
+                                        ${e.start} — ${e.end}
+                                        ${esc(calendar.designation)}
+                                    </small>
+                                </div>
+
+                                ${btn("×", "era-delete", e.id)}
+
+                            </div>
+                        `).join("") || empty("No eras defined")}
+
+                    <h3 class="ae-form-heading">Timeline</h3>
+
+                    <select class="archive-select"
+                        id="wb-timeline-filter">
+
+                        <option value="">All historical groups</option>
+
+                        ${groups.map(group => `
+                            <option value="${esc(group)}"
+                                ${state.timelineFilter === group
+                                    ? "selected" : ""}>
+
+                                ${esc(group)}
+
+                            </option>
+                        `).join("")}
+
+                    </select>
+
+                    ${renderTimeline(calendar, events)}
+
+                    <h3 class="ae-form-heading">
+                        Historical events
+                    </h3>
+
+                    ${events.map(e => `
+                        <div class="wb-event-row">
+
+                            <div class="wb-event-date">
+
+                                ${e.certainty !== "exact" ? "≈ " : ""}
+
+                                ${esc(formatDate(calendar, e.start))}
+
+                                ${e.end
+                                    ? " — " +
+                                      esc(formatDate(calendar, e.end))
+                                    : ""}
+
+                            </div>
+
+                            <div class="wb-list-row">
+
+                                <div>
+
+                                    <strong>${esc(e.name)}</strong>
+                                    <small>${esc(e.group)}</small>
+
+                                </div>
+
+                                ${btn("Edit", "event-edit", e.id)}
+                                ${btn("×", "event-delete", e.id)}
+
+                            </div>
+
+                            ${e.description
+                                ? `<p>${esc(e.description)}</p>`
+                                : ""}
+
+                            ${e.articleId
+                                ? btn(
+                                    articleName(e.articleId),
+                                    "article",
+                                    e.articleId
+                                )
+                                : ""}
+
+                        </div>
+                    `).join("")}
+
+                ` : ""}
+            `,
+
+            btn("New calendar", "calendar-new", "", true)
+        );
+
+        $("#wb-timeline-filter")?.addEventListener(
+            "change",
+            event => {
+
+                state.timelineFilter = event.target.value;
+                renderChronicle();
+
+            }
+        );
+
+    }
+
+    on("calendar-new", () => editCalendar());
+
+    on("calendar-edit", ({id}) => editCalendar(id));
+
+    on("calendar-open", ({id}) => {
+
+        state.calendar = id;
+        state.timelineFilter = "";
+
+        renderChronicle();
+
+    });
+
+    on("event-new", () => editEvent());
+
+    on("event-edit", ({id}) => editEvent(id));
+
+    on("event-delete", ({id}) => {
+
+        confirmRemove("Delete event?", async () => {
+
+            await change(data => {
+                removeFrom(data.events, id);
+            }, false);
+
+        });
+
+    });
+
+    on("era-new", editEra);
+
+    on("era-delete", ({id}) => {
+
+        confirmRemove("Delete era?", async () => {
+
+            await change(data => {
+                removeFrom(data.eras, id);
+            }, false);
+
+        });
+
+    });
+
+    on("duration", () => {
+
+        const calendar = world().calendars
+            .find(c => c.id === state.calendar);
+
+        form(
+            "Calculate duration",
+
+            dateFields("start", calendar) +
+            dateFields("end", calendar),
+
+            async values => {
+
+                const start = dateNumber(
+                    calendar,
+                    readDate(values, "start")
+                );
+
+                const end = dateNumber(
+                    calendar,
+                    readDate(values, "end")
+                );
+
+                const days = end - start;
+
+                const years = Math.floor(
+                    Math.abs(days) / yearLength(calendar)
+                );
+
+                const remaining =
+                    Math.abs(days) % yearLength(calendar);
+
+                notify(
+                    `${days} days. ` +
+                    `${years} whole years and ` +
+                    `${remaining} remaining days.`
+                );
+
+            }
+        );
+
+    });
+
+    /* =====================================================
+       08 — CODEX STATISTICS
+       ===================================================== */
+
+    function numericProperties() {
+
+        return world().properties.filter(p =>
+            ["number", "measurement", "percentage"]
+                .includes(p.type)
+        );
+
+    }
+
+    function numericEntries(propertyId) {
+
+        return articles().map(a => {
+
+            const raw = profile(a.id).values[propertyId];
+
+            return {
+                id: a.id,
+                name: a.name,
+                value: raw === undefined || raw === ""
+                    ? NaN
+                    : Number(raw)
+            };
+
+        }).filter(a => Number.isFinite(a.value));
+
+    }
+
+    function statistics(entries) {
+
+        const values = entries
+            .map(e => e.value)
+            .sort((a, b) => a - b);
+
+        if (!values.length) return null;
+
+        const total = values.reduce((a, b) => a + b, 0);
+
+        const middle = Math.floor(values.length / 2);
+
+        return {
+            count: values.length,
+            total,
+            mean: total / values.length,
+            median: values.length % 2
+                ? values[middle]
+                : (values[middle - 1] + values[middle]) / 2,
+            min: values[0],
+            max: values[values.length - 1]
+        };
+
+    }
+
+    function formatNumber(number) {
+
+        return new Intl.NumberFormat(undefined, {
+            maximumFractionDigits: 3
+        }).format(number);
+
+    }
+
+    function renderBars(entries, property) {
+
+        const min = Math.min(0, ...entries.map(e => e.value));
+        const max = Math.max(0, ...entries.map(e => e.value));
+
+        const span = Math.max(max - min, 1);
+
+        const zero = -min / span * 100;
+
+        return `
+            <div class="wb-chart">
+
+                ${[...entries]
+                    .sort((a, b) => b.value - a.value)
+                    .map(e => {
+
+                        const width =
+                            Math.abs(e.value) / span * 100;
+
+                        const left = e.value >= 0
+                            ? zero
+                            : zero - width;
+
+                        return `
+                            <div class="wb-bar-entry">
+
+                                <div class="wb-bar-label">
+
+                                    <button
+                                        class="wb-article-name"
+                                        data-action="wb-article"
+                                        data-id="${esc(e.id)}">
+
+                                        ${esc(e.name)}
+
+                                    </button>
+
+                                    <span>
+                                        ${formatNumber(e.value)}
+                                        ${esc(property.unit)}
+                                    </span>
+
+                                </div>
+
+                                <div class="wb-bar-track">
+
+                                    <div class="wb-bar-fill"
+                                        style="
+                                            left:${left}%;
+                                            width:${width}%;
+                                        ">
+
+                                    </div>
+
+                                </div>
+
+                            </div>`;
+
+                    }).join("")}
+
+            </div>`;
+
+    }
+
+    function renderDonut(entries) {
+
+        if (entries.some(e => e.value < 0)) {
+
+            return empty(
+                "Donut chart unavailable",
+                "Negative values cannot represent shares of a total."
+            );
+
+        }
+
+        const total = entries.reduce(
+            (sum, e) => sum + e.value,
+            0
+        );
+
+        if (!total) return empty("Total is zero");
+
+        const colors = [
+            "#7baaab",
+            "#c68d5d",
+            "#9291ae",
+            "#547f91",
+            "#b0a17e",
+            "#9c687e",
+            "#48786d"
+        ];
+
+        let offset = 0;
+
+        const segments = entries.map((e, index) => {
+
+            const share = e.value / total * 100;
+            const start = offset;
+
+            offset += share;
+
+            return {
+                ...e,
+                share,
+                color: colors[index % colors.length],
+                start,
+                end: offset
+            };
+
+        });
+
+        const gradient = segments.map(s =>
+            `${s.color} ${s.start}% ${s.end}%`
+        ).join(",");
+
+        return `
+            <div class="wb-donut-layout">
+
+                <div class="wb-donut"
+                    style="background:conic-gradient(${gradient})">
+
+                    <div class="wb-donut-center">
+                        <strong>${formatNumber(total)}</strong>
+                        <small>Total</small>
+                    </div>
+
+                </div>
+
+                <div class="wb-chart-legend">
+
+                    ${segments.map(s => `
+                        <div>
+
+                            <i style="background:${s.color}"></i>
+
+                            <span>${esc(s.name)}</span>
+
+                            <strong>
+                                ${formatNumber(s.share)}%
+                            </strong>
+
+                        </div>
+                    `).join("")}
+
+                </div>
+
+            </div>`;
+
+    }
+
+    function displayProperty(p, value) {
+
+        if (value === undefined || value === "") return "—";
+
+        if (p.type === "reference") {
+            return articleName(value);
+        }
+
+        if (p.type === "percentage") {
+            return value + "%";
+        }
+
+        return String(value) +
+            (p.unit ? " " + p.unit : "");
+
+    }
+
+    function renderComparison() {
+
+        const selected = articles().filter(a =>
+            state.comparison.has(a.id)
+        );
+
+        if (!selected.length) {
+
+            return empty(
+                "Choose articles to compare",
+                "Compare any number of articles side by side."
+            );
+
+        }
+
+        return `
+            <div class="wb-comparison-scroll">
+
+                <table class="ae-content-table wb-comparison">
+
+                    <thead>
+
+                        <tr>
+
+                            <th>Property</th>
+
+                            ${selected.map(a => `
+                                <th>${esc(a.name)}</th>
+                            `).join("")}
+
+                        </tr>
+
+                    </thead>
+
+                    <tbody>
+
+                        ${world().properties.map(p => `
+                            <tr>
+
+                                <td>${esc(p.name)}</td>
+
+                                ${selected.map(a => `
+                                    <td>
+                                        ${esc(displayProperty(
+                                            p,
+                                            profile(a.id).values[p.id]
+                                        ))}
+                                    </td>
+                                `).join("")}
+
+                            </tr>
+                        `).join("")}
+
+                    </tbody>
+
+                </table>
+
+            </div>`;
+
+    }
+
+    function renderCodex() {
+
+        const properties = numericProperties();
+
+        const property = properties
+            .find(p => p.id === state.property) ||
+            properties[0];
+
+        if (property) state.property = property.id;
+
+        const entries = property
+            ? numericEntries(property.id)
+            : [];
+
+        const stats = statistics(entries);
+
+        page(
+            "Codex",
+            "Understand the patterns of your world.",
+
+            `
+                <h3 class="ae-form-heading">
+                    Statistical analysis
+                </h3>
+
+                ${property ? `
+
+                    <div class="wb-toolbar">
+
+                        <select class="archive-select"
+                            id="wb-stat-property">
+
+                            ${properties.map(p => `
+                                <option value="${esc(p.id)}"
+                                    ${p.id === property.id
+                                        ? "selected" : ""}>
+
+                                    ${esc(p.name)}
+
+                                </option>
+                            `).join("")}
+
+                        </select>
+
+                        <select class="archive-select"
+                            id="wb-chart-type">
+
+                            <option value="bar"
+                                ${state.chart === "bar"
+                                    ? "selected" : ""}>
+                                Ranked bar chart
+                            </option>
+
+                            <option value="donut"
+                                ${state.chart === "donut"
+                                    ? "selected" : ""}>
+                                Donut chart
+                            </option>
+
+                        </select>
+
+                    </div>
+
+                    ${stats ? `
+
+                        <div class="wb-stat-grid">
+
+                            ${[
+                                ["Entries", stats.count],
+                                ["Total", stats.total],
+                                ["Average", stats.mean],
+                                ["Median", stats.median],
+                                ["Minimum", stats.min],
+                                ["Maximum", stats.max]
+                            ].map(([label, value]) => `
+                                <div>
+                                    <small>${label}</small>
+                                    <strong>${formatNumber(value)}</strong>
+                                </div>
+                            `).join("")}
+
+                        </div>
+
+                        ${state.chart === "donut"
+                            ? renderDonut(entries)
+                            : renderBars(entries, property)}
+
+                    ` : empty("No numerical values recorded")}
+
+                ` : empty(
+                    "No numerical properties",
+                    "Create number or measurement properties in Intelligence."
+                )}
+
+                <h3 class="ae-form-heading">
+                    Article comparison
+                </h3>
+
+                ${btn("Choose articles", "comparison-select")}
+
+                ${renderComparison()}
+
+                <h3 class="ae-form-heading">
+                    Family relationship calculator
+                </h3>
+
+                ${btn("Compare relatives", "family-compare")}
+
+            `,
+
+            btn("Properties", "navigate", "intelligence")
+        );
+
+        $("#wb-stat-property")?.addEventListener(
+            "change",
+            event => {
+
+                state.property = event.target.value;
+                renderCodex();
+
+            }
+        );
+
+        $("#wb-chart-type")?.addEventListener(
+            "change",
+            event => {
+
+                state.chart = event.target.value;
+                renderCodex();
+
+            }
+        );
+
+    }
+
+    on("comparison-select", () => {
+
+        form(
+            "Compare articles",
+
+            articles().map(a => `
+                <label class="ae-checkbox">
+
+                    <input type="checkbox"
+                        name="compare-${esc(a.id)}"
+                        ${state.comparison.has(a.id)
+                            ? "checked" : ""}>
+
+                    ${esc(a.name)}
+
+                </label>
+            `).join(""),
+
+            async values => {
+
+                state.comparison = new Set(
+                    articles()
+                        .filter(a => values["compare-" + a.id])
+                        .map(a => a.id)
+                );
+
+            }
+        );
+
+    });
+
+    on("family-compare", () => {
+
+        form(
+            "Family relationship",
+
+            select(
+                "First person",
+                "first",
+                articleOptions()
+            ) +
+
+            select(
+                "Second person",
+                "second",
+                articleOptions()
+            ),
+
+            async values => {
+
+                if (!values.first || !values.second) {
+                    throw new Error("Choose two articles.");
+                }
+
+                notify(
+                    articleName(values.second) +
+                    " is related to " +
+                    articleName(values.first) +
+                    " as: " +
+                    familyRelationship(
+                        values.first,
+                        values.second
+                    )
+                );
+
+            }
+        );
+
+    });
+
+    /* =====================================================
+       09 — REUSABLE ARTICLE TEMPLATES
+       ===================================================== */
+
+    function freshBlocks(blocks) {
+
+        return clone(blocks || []).map(block => ({
+            ...block,
+            id: uid()
+        }));
+
+    }
+
+    function createTemplate() {
+
+        form(
+            "Save article as template",
+
+            field("Template name", "name") +
+
+            select(
+                "Source article",
+                "articleId",
+                articleOptions()
+            ) +
+
+            select(
+                "Template content",
+                "mode",
+                [
+                    {
+                        value: "layout",
+                        label: "Layout and headings only"
+                    },
+                    {
+                        value: "complete",
+                        label: "Complete article content"
+                    }
+                ]
+            ),
+
+            async values => {
+
+                const source = article(values.articleId);
+
+                if (!source) {
+                    throw new Error("Select a source article.");
+                }
+
+                const blocks = freshBlocks(source.blocks);
+
+                if (values.mode === "layout") {
+
+                    blocks.forEach(block => {
+
+                        if (!["heading", "subheading"]
+                            .includes(block.type)) {
+
+                            block.text = "";
+
+                        }
+
+                        if (Array.isArray(block.rows)) {
+
+                            block.rows = block.rows.map(row =>
+                                row.map(() => "")
+                            );
+
+                        }
+
+                        if (Array.isArray(block.columns)) {
+
+                            block.columns =
+                                block.columns.map(() => "");
+
+                        }
+
+                        if (Array.isArray(block.images)) {
+                            block.images = [];
+                        }
+
+                    });
+
+                }
+
+                await change(data => {
+
+                    data.templates.push({
+                        id: uid(),
+                        name: requireName(values.name),
+                        blocks,
+                        appearance: clone(
+                            source.appearance || {}
+                        ),
+                        createdAt: now()
+                    });
+
+                }, false);
+
+            }
+        );
+
+    }
+
+    function applyTemplate(id) {
+
+        const template = world().templates
+            .find(t => t.id === id);
+
+        if (!template) return;
+
+        form(
+            "Apply " + template.name,
+
+            select(
+                "Destination article",
+                "articleId",
+                articleOptions()
+            ) +
+
+            select(
+                "Application mode",
+                "mode",
+                [
+                    {
+                        value: "append",
+                        label: "Append to existing content"
+                    },
+                    {
+                        value: "replace",
+                        label: "Replace article content"
+                    }
+                ]
+            ) +
+
+            `<label class="ae-checkbox">
+
+                <input type="checkbox"
+                    name="confirm">
+
+                Confirm replacement if Replace is selected.
+
+            </label>`,
+
+            async values => {
+
+                if (!article(values.articleId)) {
+                    throw new Error("Choose an article.");
+                }
+
+                if (values.mode === "replace" &&
+                    !values.confirm) {
+
+                    throw new Error(
+                        "Confirm the content replacement."
+                    );
+
+                }
+
+                await change((data, db) => {
+
+                    const target = db.modules.archive.articles
+                        .find(a => a.id === values.articleId);
+
+                    const blocks = freshBlocks(template.blocks);
+
+                    target.blocks = values.mode === "replace"
+                        ? blocks
+                        : [...target.blocks, ...blocks];
+
+                    if (values.mode === "replace") {
+
+                        target.appearance = clone(
+                            template.appearance
+                        );
+
+                    }
+
+                    target.updatedAt = now();
+
+                }, false);
+
+                notify("Template applied.");
+
+            }
+        );
+
+    }
+
+    function renderTemplates() {
+
+        page(
+            "Templates",
+            "Design once. Create endlessly.",
+
+            world().templates.map(t => `
+                <div class="wb-list-row">
+
+                    <div>
+
+                        <strong>${esc(t.name)}</strong>
+
+                        <small>
+                            ${t.blocks.length} content blocks
+                        </small>
+
+                    </div>
+
+                    ${btn("Apply", "template-apply", t.id)}
+                    ${btn("×", "template-delete", t.id)}
+
+                </div>
+            `).join("") || empty(
+                "No templates yet",
+                "Turn an existing article into a reusable layout."
+            ),
+
+            btn("Save template", "template-new", "", true)
+        );
+
+    }
+
+    on("template-new", createTemplate);
+
+    on("template-apply", ({id}) => applyTemplate(id));
+
+    on("template-delete", ({id}) => {
+
+        confirmRemove("Delete template?", async () => {
+
+            await change(data => {
+                removeFrom(data.templates, id);
+            }, false);
+
+        });
+
+    });
+
+    /* =====================================================
+       10 — EDITORIAL SPACING & ARTICLE LAYOUT
+       ===================================================== */
+
+    const densities = {
+        seamless: {
+            gap: 0,
+            paragraph: 0,
+            heading: 3
+        },
+        compact: {
+            gap: 4,
+            paragraph: 4,
+            heading: 7
+        },
+        standard: {
+            gap: 10,
+            paragraph: 8,
+            heading: 14
+        },
+        spacious: {
+            gap: 20,
+            paragraph: 14,
+            heading: 22
+        }
+    };
+
+    function articleLayout(id) {
+
+        const p = profile(id);
+
+        return {
+            density: "compact",
+            margin: 20,
+            lineHeight: 1.5,
+            paragraph: "",
+            gap: "",
+            ...(p.layout || {})
+        };
+
+    }
+
+    function applyEditorialLayout() {
+
+        const id = app.getArticleId();
+
+        const page = $(".ae-article-page");
+
+        if (!id || !page) return;
+
+        const layout = articleLayout(id);
+
+        const density =
+            densities[layout.density] ||
+            densities.compact;
+
+        page.classList.add("wb-editorial");
+
+        page.dataset.density = layout.density;
+
+        page.style.setProperty(
+            "--wb-block-gap",
+            (layout.gap === ""
+                ? density.gap
+                : Number(layout.gap)) + "px"
+        );
+
+        page.style.setProperty(
+            "--wb-paragraph-gap",
+            (layout.paragraph === ""
+                ? density.paragraph
+                : Number(layout.paragraph)) + "px"
+        );
+
+        page.style.setProperty(
+            "--wb-heading-gap",
+            density.heading + "px"
+        );
+
+        page.style.setProperty(
+            "--wb-content-margin",
+            Number(layout.margin) + "px"
+        );
+
+        page.style.setProperty(
+            "--wb-line-height",
+            String(layout.lineHeight)
+        );
+
+        const toolbar = $(".ae-topbar-actions");
+
+        if (toolbar &&
+            !toolbar.querySelector(".wb-layout-button")) {
+
+            const button = document.createElement("button");
+
+            button.type = "button";
+
+            button.className =
+                "archive-icon-button wb-layout-button";
+
+            button.dataset.action = "wb-article-layout";
+            button.dataset.id = id;
+
+            button.title = "Editorial layout";
+            button.setAttribute(
+                "aria-label",
+                "Editorial layout"
+            );
+
+            button.textContent = "▤";
+
+            toolbar.append(button);
+
+        }
+
+    }
+
+    function bounded(value, min, max, fallback) {
+
+        if (value === "") return fallback;
+
+        const number = Number(value);
+
+        return Number.isFinite(number)
+            ? Math.min(max, Math.max(min, number))
+            : fallback;
+
+    }
+
+    on("article-layout", ({id}) => {
+
+        const layout = articleLayout(id);
+
+        form(
+            "Editorial layout",
+
+            select(
+                "Content density",
+                "density",
+                Object.keys(densities).map(value => ({
+                    value,
+                    label:
+                        value[0].toUpperCase() +
+                        value.slice(1)
+                })),
+                layout.density
+            ) +
+
+            field(
+                "Horizontal margin (px)",
+                "margin",
+                layout.margin,
+                "number"
+            ) +
+
+            field(
+                "Block spacing (px, blank = automatic)",
+                "gap",
+                layout.gap,
+                "number"
+            ) +
+
+            field(
+                "Paragraph spacing (px, blank = automatic)",
+                "paragraph",
+                layout.paragraph,
+                "number"
+            ) +
+
+            `<label class="ae-form-field">
+
+                <span>Line height</span>
+
+                <input class="archive-field"
+                    type="number"
+                    step=".1"
+                    min="1"
+                    max="3"
+                    name="lineHeight"
+                    value="${esc(layout.lineHeight)}">
+
+            </label>`,
+
+            async values => {
+
+                await change(data => {
+
+                    const target = ensureProfile(data, id);
+
+                    target.layout = {
+                        density: values.density,
+                        margin: bounded(
+                            values.margin, 0, 80, 20
+                        ),
+                        gap: bounded(
+                            values.gap, 0, 100, ""
+                        ),
+                        paragraph: bounded(
+                            values.paragraph, 0, 100, ""
+                        ),
+                        lineHeight: bounded(
+                            values.lineHeight, 1, 3, 1.5
+                        )
+                    };
+
+                }, false);
+
+            }
+        );
+
+    });
+
+    /* =====================================================
+       11 — ARTICLE-LEVEL WORLD INFORMATION
+       ===================================================== */
+
+    function addArticleTools() {
+
+        const id = app.getArticleId();
+
+        const toolbar = $(".ae-topbar-actions");
+
+        if (!id || !toolbar) return;
+
+        if (toolbar.querySelector(".wb-world-button")) return;
+
+        const button = document.createElement("button");
+
+        button.type = "button";
+
+        button.className =
+            "archive-icon-button wb-world-button";
+
+        button.dataset.action = "wb-article-world";
+        button.dataset.id = id;
+
+        button.textContent = "◇";
+        button.title = "World information";
+
+        button.setAttribute(
+            "aria-label",
+            "World information"
+        );
+
+        toolbar.append(button);
+
+    }
+
+    on("article-world", ({id}) => {
+
+        const data = world();
+        const p = profile(id);
+
+        const relations = data.relationships.filter(r =>
+            r.source === id || r.target === id
+        );
+
+        const events = data.events.filter(e =>
+            e.articleId === id
+        );
+
+        app.openDialog({
+
+            title: articleName(id),
+
+            kicker: "World information",
+
+            body: `
+
+                <div class="wb-toolbar">
+                    ${btn("Edit properties", "profile-edit", id)}
+                </div>
+
+                <h3 class="ae-form-heading">Properties</h3>
+
+                ${data.properties
+                    .filter(def =>
+                        p.values[def.id] !== undefined
+                    )
+                    .map(def => `
+                        <div class="ae-information-row">
+
+                            <div>${esc(def.name)}</div>
+
+                            <div>
+                                ${esc(displayProperty(
+                                    def,
+                                    p.values[def.id]
+                                ))}
+                            </div>
+
+                        </div>
+                    `).join("") || "<p>No properties recorded.</p>"}
+
+                <h3 class="ae-form-heading">Aliases</h3>
+
+                <p>${esc(p.aliases.join(" · ") || "None")}</p>
+
+                <h3 class="ae-form-heading">Tags</h3>
+
+                <div class="wb-tags">
+
+                    ${p.tags.map(tag =>
+                        `<span>${esc(tag)}</span>`
+                    ).join("")}
+
+                </div>
+
+                <h3 class="ae-form-heading">
+                    Relationships
+                </h3>
+
+                ${relations.map(r => {
+
+                    const other =
+                        r.source === id ? r.target : r.source;
+
+                    return `
+                        <div class="wb-list-row">
+
+                            <small>
+                                ${r.source === id ? "→" : "←"}
+                                ${esc(relationLabel(r))}
+                            </small>
+
+                            ${btn(
+                                articleName(other),
+                                "article",
+                                other
+                            )}
+
+                        </div>`;
+
+                }).join("") || "<p>No relationships recorded.</p>"}
+
+                <h3 class="ae-form-heading">
+                    Historical events
+                </h3>
+
+                ${events.map(e => `
+                    <div class="wb-list-row">
+
+                        <span>${esc(e.name)}</span>
+
+                        ${btn("View", "event-edit", e.id)}
+
+                    </div>
+                `).join("") || "<p>No events recorded.</p>"}
+
+            `
+
+        });
+
+    });
+
+    /* =====================================================
+       12 — SETTINGS
+       ===================================================== */
+
+    function renderSettings() {
+
+        page(
+            "Settings",
+            "Make Aether your own.",
+
+            `
+                <div class="wb-list">
+
+                    <div class="wb-list-row">
+
+                        <div>
+
+                            <strong>Worldbuilding version</strong>
+                            <small>V2.7</small>
+
+                        </div>
+
+                    </div>
+
+                    <div class="wb-list-row">
+
+                        <div>
+
+                            <strong>Storage</strong>
+
+                            <small>
+                                Uses the existing Aether
+                                database and backup system.
+                            </small>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <h3 class="ae-form-heading">
+                    Article design
+                </h3>
+
+                <p>
+                    Individual articles have their own
+                    editorial density, margins and spacing.
+                    Open an article and use the layout
+                    control in its top toolbar.
+                </p>
+
+                <h3 class="ae-form-heading">
+                    Worldbuilding modules
+                </h3>
+
+                ${modules.map(module => `
+                    <div class="wb-list-row">
+
+                        <div>
+                            <strong>${esc(module.name)}</strong>
+                            <small>${esc(module.subtitle)}</small>
+                        </div>
+
+                        ${btn(
+                            "Open",
+                            "navigate",
+                            module.id
+                        )}
+
+                    </div>
+                `).join("")}
+            `,
+
+            btn("Main menu", "menu")
+        );
+
+    }
+
+    app.registerMenuAction(
+        "settings",
+        () => navigate("settings")
+    );
+
+    /* =====================================================
+       13 — MODULE REGISTRATION
+       ===================================================== */
+
+    app.registerPage("wb-hub", renderHub);
+
+    app.registerPage(
+        "wb-intelligence",
+        renderIntelligence
+    );
+
+    app.registerPage(
+        "wb-collections",
+        renderCollections
+    );
+
+    app.registerPage(
+        "wb-nexus",
+        renderNexus
+    );
+
+    app.registerPage(
+        "wb-chronicle",
+        renderChronicle
+    );
+
+    app.registerPage(
+        "wb-codex",
+        renderCodex
+    );
+
+    app.registerPage(
+        "wb-templates",
+        renderTemplates
+    );
+
+    app.registerPage(
+        "wb-settings",
+        renderSettings
+    );
+
+    /* =====================================================
+       14 — STARTUP & ARTICLE INTEGRATION
+       ===================================================== */
+
+    app.registerStartup(
+        "worldbuilding-suite",
+        async () => {
+
+            const root = $("#aether-page-root");
+
+            let scheduled = false;
+
+            const observer = new MutationObserver(() => {
+
+                if (scheduled) return;
+
+                scheduled = true;
+
+                requestAnimationFrame(() => {
+
+                    scheduled = false;
+
+                    applyEditorialLayout();
+                    addArticleTools();
+
+                });
+
+            });
+
+            observer.observe(root, {
+                childList: true,
+                subtree: true
+            });
+
+        }
+    );
+
+    /* =====================================================
+       15 — PUBLIC EXTENSION API
+       ===================================================== */
+
+    A.worldbuilding = {
+
+        read: world,
+
+        profile,
+
+        searchArticles,
+
+        collectionArticles,
+
+        parentsOf,
+
+        childrenOf,
+
+        ancestorsOf,
+
+        familyRelationship,
+
+        dateNumber,
+
+        formatDate,
+
+        yearLength,
+
+        numericEntries,
+
+        statistics,
+
+        articleLayout,
+
+        open: navigate,
+
+        update: change
+
+    };
+
+})();
+
+/* =========================================================
+   END — AETHER V2.7 WORLDBUILDING SUITE
+
+   Existing V2.2 functionality remains above this extension.
+
+   Future modules:
+   Atlas
+   Workshop
+   Historical article states
+   Advanced layout containers
+   ========================================================= */
+
